@@ -6,6 +6,91 @@ const Parametres = {
 
   currentTab: 'asso',
 
+  CONSOMMABLES_DEFAUT: [
+    {
+      id: 'quincaillerie',
+      icon: '🔩',
+      label: 'Quincaillerie & Fixation',
+      items: [
+        { id: 'visserie', label: 'Vis à bois / universelles', prix: 0 },
+        { id: 'chevilles', label: 'Chevilles placo / universelles', prix: 0 },
+        { id: 'boulons', label: 'Boulonnerie & rondelles', prix: 0 },
+        { id: 'equerres', label: 'Équerres & ferrures', prix: 0 },
+        { id: 'clous', label: 'Clous & pointes', prix: 0 }
+      ]
+    },
+    {
+      id: 'plomberie',
+      icon: '🚰',
+      label: 'Plomberie & Sanitaire',
+      items: [
+        { id: 'joints', label: 'Joints d’étanchéité & clapets', prix: 0 },
+        { id: 'teflon', label: 'Ruban téflon / filasse', prix: 0 },
+        { id: 'flexibles', label: 'Flexible de raccordement / douche', prix: 0 },
+        { id: 'mecanisme_wc', label: 'Mécanisme / flotteur WC', prix: 0 }
+      ]
+    },
+    {
+      id: 'electricite',
+      icon: '⚡',
+      label: 'Électricité & Éclairage',
+      items: [
+        { id: 'ampoules', label: 'Ampoules LED (E27, E14, GU10...)', prix: 0 },
+        { id: 'dominos', label: 'Dominos & bornes auto (Wago)', prix: 0 },
+        { id: 'prises', label: 'Prise électrique / fiche / interrupteur', prix: 0 },
+        { id: 'piles', label: 'Piles (AA, AAA, bouton...)', prix: 0 }
+      ]
+    },
+    {
+      id: 'peinture',
+      icon: '🎨',
+      label: 'Peinture, Enduit & Abrasifs',
+      items: [
+        { id: 'enduit', label: 'Enduit de rebouchage / lissage', prix: 0 },
+        { id: 'abrasif', label: 'Papier de verre / abrasifs', prix: 0 },
+        { id: 'masquage', label: 'Ruban de masquage adhésif', prix: 0 },
+        { id: 'pinceaux', label: 'Pinceau / rouleau / bac', prix: 0 }
+      ]
+    },
+    {
+      id: 'colles',
+      icon: '🧴',
+      label: 'Colles, Mastics & Lubrifiants',
+      items: [
+        { id: 'silicone', label: 'Cartouche silicone / mastic', prix: 0 },
+        { id: 'colle_bois', label: 'Colle à bois / forte prise', prix: 0 },
+        { id: 'degrippant', label: 'Dégrippant WD40 / huile lubrifiante', prix: 0 }
+      ]
+    },
+    {
+      id: 'bois',
+      icon: '🪵',
+      label: 'Bois & Découpes',
+      items: [
+        { id: 'tasseau', label: 'Tasseaux / planchettes de calage', prix: 0 },
+        { id: 'planche', label: 'Planche / étagère', prix: 0 }
+      ]
+    },
+    {
+      id: 'serrurerie',
+      icon: '🔑',
+      label: 'Serrurerie & Meuble',
+      items: [
+        { id: 'serrure', label: 'Serrure / verrou / cylindre', prix: 0 },
+        { id: 'charniere', label: 'Charnière / paumelle / poignée', prix: 0 }
+      ]
+    },
+    {
+      id: 'divers_conso',
+      icon: '📦',
+      label: 'Fournitures diverses',
+      items: [
+        { id: 'adhesif', label: 'Ruban adhésif / chatterton', prix: 0 },
+        { id: 'sacs', label: 'Sacs gravats / poubelle chantier', prix: 0 }
+      ]
+    }
+  ],
+
   ENGAGEMENTS_DEFAUT: [
     { id: 'terrain',       icon: '🛠️', label: 'Intervenant terrain',          desc: 'Fait des interventions chez les bénéficiaires', actif: true },
     { id: 'aide_asso',     icon: '🏢', label: 'Aide à l\'association',        desc: 'Bureau, permanence, administratif, compta', actif: true },
@@ -99,6 +184,29 @@ const Parametres = {
 
   PLATEFORMES: ['Yapla', 'HelloAsso', 'Stripe', 'PayPal', 'Autre'],
 
+  _normaliserConsommables(raw) {
+    if (!Array.isArray(raw) || raw.length === 0) {
+      return JSON.parse(JSON.stringify(this.CONSOMMABLES_DEFAUT));
+    }
+    // Si déjà structuré par catégories avec items
+    if (raw[0] && Array.isArray(raw[0].items)) {
+      return raw;
+    }
+    // Rétrocompatibilité : convertir l'ancien tableau plat en catégorie "Général"
+    return [
+      {
+        id: 'general',
+        icon: '🧰',
+        label: 'Général',
+        items: raw.map((it, idx) => ({
+          id: it.id || ('conso_' + idx),
+          label: it.label || ('Article ' + (idx + 1)),
+          prix: parseFloat(it.prix) || 0
+        }))
+      }
+    ];
+  },
+
   getParam() {
     const p = Storage.get('parametres', {});
     return {
@@ -118,6 +226,7 @@ const Parametres = {
       seuilMecene: p.seuilMecene || 200,
       exerciceCourant: p.exerciceCourant || new Date().getFullYear(),
       campagnes: p.campagnes || ['Campagne annuelle'],
+      consommables: this._normaliserConsommables(p.consommables),
       engagements: p.engagements || JSON.parse(JSON.stringify(this.ENGAGEMENTS_DEFAUT)),
       competences: p.competences || JSON.parse(JSON.stringify(this.COMPETENCES_DEFAUT)),
       messageBienvenue: p.messageBienvenue || this.MESSAGE_BIENVENUE_DEFAUT,
@@ -240,6 +349,7 @@ const Parametres = {
     this.renderCampagnes();
     this.renderEngagements();
     this.renderCompetences();
+    this.renderConsommables();
     // Onglet Messages
     set('paramSignatureMessage', p.signatureMessage);
     set('paramLienSiteMessage', p.lienSiteMessage);
@@ -309,6 +419,144 @@ const Parametres = {
     this.saveParam(p);
     this.renderCampagnes();
   },
+
+  // ---------- Consommables (Catégories & Sous-catégories) ----------
+  renderConsommables() {
+    const c = document.getElementById('paramConsommablesList');
+    if (!c) return;
+    const p = this.getParam();
+    const categories = p.consommables || [];
+    if (categories.length === 0) {
+      c.innerHTML = '<div style="color:var(--text-light);font-size:.85rem;padding:8px;font-style:italic;">Aucune catégorie de consommables. Cliquez sur « ➕ Catégorie » pour en créer une.</div>';
+      return;
+    }
+    c.innerHTML = categories.map((cat, i) => `
+      <div style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,0.03);">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--border);">
+          <span style="font-size:1.3rem;">${cat.icon || '📁'}</span>
+          <div style="flex:1;font-weight:700;font-size:.95rem;color:var(--primary);">${Utils.escapeHtml(cat.label)}</div>
+          <button type="button" onclick="Parametres.editerConsommableCat(${i})" style="background:var(--accent);color:#fff;border:none;border-radius:6px;padding:4px 8px;cursor:pointer;font-size:.78rem;" title="Modifier le nom ou l'icône de la catégorie">✏️</button>
+          <button type="button" onclick="Parametres.supprimerConsommableCat(${i})" style="background:var(--danger);color:#fff;border:none;border-radius:6px;padding:4px 8px;cursor:pointer;font-size:.78rem;" title="Supprimer la catégorie">🗑️</button>
+        </div>
+        <div style="padding-left:4px;">
+          ${(cat.items && cat.items.length > 0) ? cat.items.map((it, j) => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;font-size:.85rem;border-radius:6px;background:var(--bg-alt);margin-bottom:4px;">
+              <span style="flex:2;min-width:0;overflow:hidden;text-overflow:ellipsis;">• ${Utils.escapeHtml(it.label)}</span>
+              <span style="flex:1;text-align:right;font-weight:700;color:${it.prix > 0 ? 'var(--accent)' : 'var(--text-light)'};font-size:.82rem;white-space:nowrap;">
+                ${it.prix > 0 ? (it.prix || 0).toFixed(2) + ' €' : '<span style="font-weight:400;color:var(--text-light);">Montant libre</span>'}
+              </span>
+              <div style="display:flex;gap:4px;">
+                <button type="button" onclick="Parametres.editerConsommableItem(${i}, ${j})" style="background:transparent;border:none;cursor:pointer;font-size:.85rem;padding:2px 4px;" title="Modifier l'article">✏️</button>
+                <button type="button" onclick="Parametres.supprimerConsommableItem(${i}, ${j})" style="background:transparent;border:none;cursor:pointer;font-size:.85rem;padding:2px 4px;" title="Supprimer cet article">🗑️</button>
+              </div>
+            </div>`).join('') : '<div style="font-size:.8rem;color:var(--text-light);font-style:italic;padding:4px 0;">Aucun article dans cette catégorie.</div>'}
+          <button type="button" onclick="Parametres.ajouterConsommableItem(${i})" style="margin-top:6px;background:#f8fafc;color:var(--text);border:1px dashed var(--border);border-radius:6px;padding:5px 10px;cursor:pointer;font-size:.8rem;width:100%;text-align:center;">➕ Ajouter un article / sous-catégorie</button>
+        </div>
+      </div>
+    `).join('') + `
+      <button type="button" class="btn" onclick="Parametres.ajouterConsommableCat()" style="width:100%;margin-top:4px;background:var(--bg-alt);color:var(--text);border:1px solid var(--border);">➕ Ajouter une nouvelle catégorie</button>
+    `;
+  },
+
+  ajouterConsommableCat() {
+    const l = prompt('Nom de la catégorie (ex : Sanitaire & Robinetterie) :');
+    if (!l || !l.trim()) return;
+    const ic = prompt('Icône / Emoji (ex : 🚰) :', '🧰') || '🧰';
+    const p = this.getParam();
+    p.consommables = p.consommables || [];
+    p.consommables.push({
+      id: 'cat_' + Date.now(),
+      icon: ic.trim(),
+      label: l.trim(),
+      items: []
+    });
+    this.saveParam(p);
+    this.renderConsommables();
+  },
+
+  editerConsommableCat(i) {
+    const p = this.getParam();
+    if (!p.consommables || !p.consommables[i]) return;
+    const cat = p.consommables[i];
+    const l = prompt(`Renommer la catégorie "${cat.label}" :`, cat.label);
+    if (l === null) return;
+    const ic = prompt(`Icône de la catégorie :`, cat.icon || '📁');
+    if (ic === null) return;
+    cat.label = l.trim() || cat.label;
+    cat.icon = ic.trim() || cat.icon || '📁';
+    this.saveParam(p);
+    this.renderConsommables();
+  },
+
+  supprimerConsommableCat(i) {
+    const p = this.getParam();
+    if (!p.consommables || !p.consommables[i]) return;
+    const cat = p.consommables[i];
+    const countItems = (cat.items || []).length;
+    let msg = `Supprimer la catégorie "${cat.label}" ?`;
+    if (countItems > 0) msg += `\n\n⚠️ Elle contient ${countItems} article(s) qui seront également supprimés.`;
+    if (!confirm(msg)) return;
+    p.consommables.splice(i, 1);
+    this.saveParam(p);
+    this.renderConsommables();
+  },
+
+  ajouterConsommableItem(catIdx) {
+    const p = this.getParam();
+    if (!p.consommables || !p.consommables[catIdx]) return;
+    const nom = prompt(`Nom de l'article / sous-catégorie pour "${p.consommables[catIdx].label}" :`);
+    if (!nom || !nom.trim()) return;
+    const prixStr = prompt('Prix indicatif par défaut en € (0 = montant libre saisi à l\'intervention) :', '0');
+    if (prixStr === null) return;
+    const prix = Math.max(0, parseFloat(prixStr) || 0);
+
+    p.consommables[catIdx].items = p.consommables[catIdx].items || [];
+    p.consommables[catIdx].items.push({
+      id: 'item_' + Date.now(),
+      label: nom.trim(),
+      prix: prix
+    });
+    this.saveParam(p);
+    this.renderConsommables();
+  },
+
+  editerConsommableItem(catIdx, itemIdx) {
+    const p = this.getParam();
+    if (!p.consommables || !p.consommables[catIdx] || !p.consommables[catIdx].items[itemIdx]) return;
+    const it = p.consommables[catIdx].items[itemIdx];
+    const l = prompt(`Nom de l'article :`, it.label);
+    if (l === null) return;
+    const prixStr = prompt(`Prix indicatif par défaut en € (0 = montant libre) :`, it.prix || 0);
+    if (prixStr === null) return;
+
+    it.label = l.trim() || it.label;
+    it.prix = Math.max(0, parseFloat(prixStr) || 0);
+    this.saveParam(p);
+    this.renderConsommables();
+  },
+
+  supprimerConsommableItem(catIdx, itemIdx) {
+    const p = this.getParam();
+    if (!p.consommables || !p.consommables[catIdx] || !p.consommables[catIdx].items[itemIdx]) return;
+    const it = p.consommables[catIdx].items[itemIdx];
+    if (!confirm(`Supprimer l'article "${it.label}" ?`)) return;
+    p.consommables[catIdx].items.splice(itemIdx, 1);
+    this.saveParam(p);
+    this.renderConsommables();
+  },
+
+  resetConsommables() {
+    if (!confirm('Réinitialiser la liste des consommables avec les catégories et articles par défaut ?')) return;
+    const p = this.getParam();
+    p.consommables = JSON.parse(JSON.stringify(this.CONSOMMABLES_DEFAUT));
+    this.saveParam(p);
+    this.renderConsommables();
+  },
+
+  // Rétrocompatibilité anciens appels
+  ajouterConsommable() { this.ajouterConsommableCat(); },
+  editerConsommable(idx) { this.editerConsommableCat(idx); },
+  supprimerConsommable(idx) { this.supprimerConsommableCat(idx); },
 
   // ---------- Engagements ----------
   renderEngagements() {
@@ -989,11 +1237,24 @@ _renderVehiculeDefaut(filtre) {
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
                 <div class="form-group"><label>Barème km (€/km)</label><input type="number" step="0.01" id="paramBareme"></div>
                 <div class="form-group"><label>Coefficient de sécurité km</label><input type="number" step="0.01" min="1" id="paramCoefficientKm" oninput="Parametres.majExempleCoefficient(this.value)"><small style="color:var(--text-light);font-size:.72rem;">Multiplie les km calculés automatiquement (ex : 1.15 = +15%)</small><div id="paramCoefficientExemple" style="margin-top:6px;padding:8px 10px;background:#eff6ff;border-radius:6px;font-size:.78rem;color:#1e40af;"></div></div>
-                <div class="form-group"><label>Coefficient de sécurité km</label><input type="number" step="0.01" min="1" id="paramCoefficientKm" oninput="Parametres.majExempleCoefficient(this.value)"><small style="color:var(--text-light);font-size:.72rem;">Multiplie les km calculés automatiquement (ex : 1.15 = +15%)</small><div id="paramCoefficientExemple" style="margin-top:6px;padding:8px 10px;background:#eff6ff;border-radius:6px;font-size:.78rem;color:#1e40af;"></div></div>
                 <div class="form-group"><label>Exercice courant</label><input type="number" id="paramExercice"></div>
-                <div class="form-group"><label>V\u00e9hicule par d\u00e9faut (\u00e0 rembourser)</label><input type="text" id="paramVehiculeDefautRecherche" placeholder="Rechercher un b\u00e9n\u00e9vole..." oninput="Parametres.filtrerVehiculeDefaut(this.value)" style="padding:9px;border:1px solid var(--border);border-radius:8px;font-size:.88rem;width:100%;margin-bottom:6px;"><select id="paramVehiculeDefaut" style="padding:9px;border:1px solid var(--border);border-radius:8px;font-size:.88rem;width:100%;"><option value="">-- Aucun --</option></select><small style="color:var(--text-light);font-size:.72rem;">Propri\u00e9taire du v\u00e9hicule rembours\u00e9 des frais de route par d\u00e9faut.</small></div>
+                <div class="form-group"><label>Véhicule par défaut (à rembourser)</label><input type="text" id="paramVehiculeDefautRecherche" placeholder="Rechercher un bénévole..." oninput="Parametres.filtrerVehiculeDefaut(this.value)" style="padding:9px;border:1px solid var(--border);border-radius:8px;font-size:.88rem;width:100%;margin-bottom:6px;"><select id="paramVehiculeDefaut" style="padding:9px;border:1px solid var(--border);border-radius:8px;font-size:.88rem;width:100%;"><option value="">-- Aucun --</option></select><small style="color:var(--text-light);font-size:.72rem;">Propriétaire du véhicule remboursé des frais de route par défaut.</small></div>
               </div>
               <button type="submit" class="btn" style="width:100%;">💾 Enregistrer</button>
+            </div>
+
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+                <h3 style="font-size:1rem;color:var(--primary);font-weight:700;margin:0;">🧰 Consommables & Fournitures</h3>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn" style="padding:4px 10px;font-size:.78rem;" onclick="Parametres.ajouterConsommableCat()">➕ Catégorie</button>
+                  <button type="button" class="btn btn-ghost" style="padding:4px 10px;font-size:.75rem;" onclick="Parametres.resetConsommables()" title="Réinitialiser la liste par défaut">🔄</button>
+                </div>
+              </div>
+              <p style="font-size:.82rem;color:var(--text-light);margin-bottom:12px;">
+                Catégories et articles proposés lors de la validation des interventions avec prix indicatif par défaut (0 = montant libre à saisir).
+              </p>
+              <div id="paramConsommablesList"></div>
             </div>
 
             <div class="card" style="background:#f8fafc;">

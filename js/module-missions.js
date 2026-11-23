@@ -255,6 +255,145 @@ const Missions = {
 
   // ---------- Modale FAIT (marquer terminée) ----------
 
+  getListeConsommables() {
+    let p = null;
+    if (typeof Parametres !== 'undefined' && Parametres.getParam) {
+      p = Parametres.getParam();
+    } else if (typeof Storage !== 'undefined' && Storage.getParametres) {
+      p = Storage.getParametres();
+    }
+    if (p && p.consommables) {
+      if (typeof Parametres !== 'undefined' && Parametres._normaliserConsommables) {
+        return Parametres._normaliserConsommables(p.consommables);
+      }
+      return p.consommables;
+    }
+    return (typeof Parametres !== 'undefined' && Parametres.CONSOMMABLES_DEFAUT) ? Parametres.CONSOMMABLES_DEFAUT : [];
+  },
+
+  _consommablesTemp: [],
+  _benevoleDefautFait: '',
+
+  _renderConsommablesFait() {
+    const container = document.getElementById('missionsFaitConsommablesList');
+    if (!container) return;
+    const items = this._consommablesTemp || [];
+    if (items.length === 0) {
+      container.innerHTML = '<div style="font-size:.8rem;color:var(--text-light);font-style:italic;padding:4px 0;">Aucun consommable pour cette mission.</div>';
+      this._majTotalConsommables();
+      return;
+    }
+    const categories = this.getListeConsommables();
+    container.innerHTML = items.map((c, idx) => `
+      <div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:8px;box-shadow:0 1px 3px rgba(0,0,0,0.03);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+          <select onchange="Missions.choisirTypeConsommable(${idx}, this.value)" style="flex:1;padding:6px;font-size:.82rem;border:1px solid var(--border);border-radius:6px;background:#fff;">
+            <option value="">-- Choisir un article ou montant libre --</option>
+            ${categories.map(cat => `
+              <optgroup label="${Utils.escapeHtml((cat.icon ? cat.icon + ' ' : '') + cat.label)}">
+                ${(cat.items || []).map(it => {
+                  const prixStr = (it.prix && it.prix > 0) ? ` (${it.prix.toFixed(2)} €)` : '';
+                  const optVal = `${cat.label} > ${it.label}`;
+                  const isSel = (c.typeChoisi === optVal) || (c.categorie === cat.label && c.nom === it.label) || (c.typeChoisi === it.label);
+                  return `<option value="${Utils.escapeHtml(optVal)}"${isSel ? ' selected' : ''}>${Utils.escapeHtml(it.label + prixStr)}</option>`;
+                }).join('')}
+              </optgroup>
+            `).join('')}
+            <option value="✏️ Montant libre / Autre article"${c.typeChoisi === '✏️ Montant libre / Autre article' ? ' selected' : ''}>✏️ Montant libre / Autre article</option>
+          </select>
+          <button type="button" onclick="Missions.supprimerLigneConsommable(${idx})" title="Supprimer" style="background:none;border:none;color:#dc2626;font-size:1.1rem;cursor:pointer;padding:0 4px;">✕</button>
+        </div>
+        <div style="display:grid;grid-template-columns:2fr 1fr;gap:6px;margin-bottom:6px;">
+          <input type="text" placeholder="Article / Description" value="${Utils.escapeHtml(c.nom || '')}" oninput="Missions.majLigneConsommable(${idx}, 'nom', this.value)" style="padding:6px;font-size:.82rem;border:1px solid var(--border);border-radius:6px;">
+          <input type="number" step="0.01" min="0" placeholder="Montant €" value="${(c.montant !== undefined && c.montant !== null) ? c.montant : ''}" oninput="Missions.majLigneConsommable(${idx}, 'montant', this.value)" style="padding:6px;font-size:.82rem;border:1px solid var(--border);border-radius:6px;font-weight:700;color:#2563eb;">
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <input type="text" placeholder="Fournisseur (opt.)" value="${Utils.escapeHtml(c.fournisseur || '')}" oninput="Missions.majLigneConsommable(${idx}, 'fournisseur', this.value)" style="padding:6px;font-size:.78rem;border:1px solid var(--border);border-radius:6px;">
+          <select onchange="Missions.majLigneConsommable(${idx}, 'payeur', this.value)" style="padding:6px;font-size:.78rem;border:1px solid var(--border);border-radius:6px;background:#fff;">
+            <option value="benevole"${c.payeur === 'benevole' ? ' selected' : ''}>🤝 Avancé par bénévole (à rembourser)</option>
+            <option value="asso"${c.payeur === 'asso' ? ' selected' : ''}>🏢 Fourni par l'asso (à créditer)</option>
+          </select>
+        </div>
+      </div>
+    `).join('');
+    this._majTotalConsommables();
+  },
+
+  _majTotalConsommables() {
+    const list = this._consommablesTemp || [];
+    const total = list.reduce((s, c) => s + (parseFloat(c.montant) || 0), 0);
+    const div = document.getElementById('missionsFaitConsommablesTotalDiv');
+    const el = document.getElementById('missionsFaitConsommablesTotal');
+    if (el) el.textContent = total.toFixed(2).replace('.', ',') + ' €';
+    if (div) div.style.display = list.length > 0 ? 'flex' : 'none';
+  },
+
+  ajouterLigneConsommable(type = '') {
+    if (!Array.isArray(this._consommablesTemp)) this._consommablesTemp = [];
+    this._consommablesTemp.push({
+      id: Date.now() + Math.random(),
+      typeChoisi: type,
+      categorie: '',
+      nom: '',
+      montant: 0,
+      fournisseur: '',
+      payeur: 'benevole',
+      benevoleNom: this._benevoleDefautFait || '',
+      rembourse: false,
+      dateRemboursement: '',
+      modeRemboursement: '',
+      comptaPiece: ''
+    });
+    this._renderConsommablesFait();
+  },
+
+  choisirTypeConsommable(index, val) {
+    if (!this._consommablesTemp || !this._consommablesTemp[index]) return;
+    this._consommablesTemp[index].typeChoisi = val;
+    const categories = this.getListeConsommables();
+
+    if (val && val.includes(' > ')) {
+      const parts = val.split(' > ');
+      const catNom = parts[0].trim();
+      const articleNom = parts.slice(1).join(' > ').trim();
+      this._consommablesTemp[index].categorie = catNom;
+      this._consommablesTemp[index].nom = articleNom;
+
+      // Chercher le prix indicatif dans la catégorie
+      const catObj = categories.find(c => c.label === catNom);
+      if (catObj && Array.isArray(catObj.items)) {
+        const itemObj = catObj.items.find(it => it.label === articleNom);
+        if (itemObj && itemObj.prix > 0) {
+          this._consommablesTemp[index].montant = itemObj.prix;
+        }
+      }
+    } else if (val && (val.includes('Autre') || val.includes('libre'))) {
+      this._consommablesTemp[index].categorie = 'Autre';
+      if (!this._consommablesTemp[index].nom) {
+        this._consommablesTemp[index].nom = '';
+      }
+    } else if (val) {
+      this._consommablesTemp[index].nom = val;
+    }
+    this._renderConsommablesFait();
+  },
+
+  majLigneConsommable(index, champ, val) {
+    if (!this._consommablesTemp || !this._consommablesTemp[index]) return;
+    if (champ === 'montant') {
+      this._consommablesTemp[index].montant = parseFloat(val) || 0;
+      this._majTotalConsommables();
+    } else {
+      this._consommablesTemp[index][champ] = val;
+    }
+  },
+
+  supprimerLigneConsommable(index) {
+    if (!this._consommablesTemp) return;
+    this._consommablesTemp.splice(index, 1);
+    this._renderConsommablesFait();
+  },
+
   openFaitModal(id) {
     const i = this.getAll().find(x => String(x.id) === String(id));
     if (!i) return;
@@ -272,6 +411,15 @@ const Missions = {
     const donMnt = document.getElementById('missionsFaitDonMontant');
     if (donMnt) { donMnt.value = ''; donMnt.style.display = 'none'; }
     document.getElementById('missionsFaitNote').value = '';
+
+    // Initialisation des consommables
+    const benevolesMission = (typeof Storage !== 'undefined' && Storage.getBenevoles) ? Storage.getBenevoles(i) : [];
+    this._benevoleDefautFait = benevolesMission.length > 0 ? benevolesMission[0] : (i.benevole || '');
+    this._consommablesTemp = (Array.isArray(i.fraisConsommables) && i.fraisConsommables.length > 0)
+      ? JSON.parse(JSON.stringify(i.fraisConsommables))
+      : [];
+    this._renderConsommablesFait();
+
     const selVeh = document.getElementById('missionsFaitVehicule');
     if (selVeh && typeof Storage !== 'undefined' && Storage.getAdherents) {
       const params = Storage.getParametres ? Storage.getParametres() : {};
@@ -323,6 +471,8 @@ const Missions = {
     }
     const donChk = document.getElementById('missionsFaitDonCheck');
     const donCoche = !!(donChk && donChk.checked);
+    const donMnt = document.getElementById('missionsFaitDonMontant');
+    const montantDon = (donCoche && donMnt) ? parseFloat(donMnt.value) || 0 : 0;
     const selVeh = document.getElementById('missionsFaitVehicule');
     const vehId = selVeh ? selVeh.value : '';
     const vehNom = (selVeh && vehId && selVeh.selectedIndex >= 0) ? selVeh.options[selVeh.selectedIndex].text : '';
@@ -346,16 +496,50 @@ const Missions = {
       list[idx].notes = (list[idx].notes || '') ? list[idx].notes + '\n' + note : note;
     }
 
+    // Enregistrement des consommables sur l'intervention
+    const consommables = (this._consommablesTemp || [])
+      .filter(c => (parseFloat(c.montant) > 0) || (c.nom && c.nom.trim()))
+      .map(c => ({
+        id: c.id || (Date.now() + Math.random()),
+        typeChoisi: c.typeChoisi || '',
+        nom: (c.nom || '').trim() || (c.typeChoisi || 'Consommable'),
+        montant: Math.round((parseFloat(c.montant) || 0) * 100) / 100,
+        fournisseur: (c.fournisseur || '').trim(),
+        payeur: c.payeur === 'asso' ? 'asso' : 'benevole',
+        benevoleNom: c.payeur === 'benevole' ? (c.benevoleNom || this._benevoleDefautFait || '') : '',
+        rembourse: !!c.rembourse,
+        dateRemboursement: c.dateRemboursement || '',
+        modeRemboursement: c.modeRemboursement || '',
+        comptaPiece: c.comptaPiece || '',
+        noteRemboursement: c.noteRemboursement || ''
+      }));
+
+    list[idx].fraisConsommables = consommables;
+
+    let resDon = null;
+    if (donCoche && montantDon > 0 && typeof Dons !== 'undefined' && Dons.enregistrerDonAutomatique) {
+      resDon = Dons.enregistrerDonAutomatique({
+        interventionId: id,
+        interventionNumero: list[idx].numero,
+        demandeur: list[idx].demandeur,
+        montant: montantDon,
+        date: dateRealisee || Utils.todayISO()
+      });
+    }
+
     Interventions.saveAll(list);
     this.closeFaitModal();
-    if (donCoche) {
-      if (typeof BricoBol !== 'undefined' && BricoBol.ensureModuleMounted) BricoBol.ensureModuleMounted('interventions');
-      setTimeout(() => { Interventions.saisirDon(id); }, 300);
-    }
     this.render();
+    if (typeof Frais !== 'undefined' && Frais.render) Frais.render();
     if (typeof Agenda !== 'undefined' && Agenda.render) Agenda.render();
     if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
     BricoBol.updateStorageInfo();
+
+    let msgSucces = '✅ Intervention terminée enregistrée.';
+    if (resDon) {
+      msgSucces += `\n\n🎁 Don de ${montantDon.toFixed(2)} € enregistré automatiquement (recette compta ${resDon.pieceNum}).`;
+    }
+    alert(msgSucces);
   },
 
   // ---------- Modale REPORTER ----------
@@ -598,6 +782,8 @@ const Missions = {
     }
     const donChkV = document.getElementById('missionsValiderDonCheck');
     const donCocheV = !!(donChkV && donChkV.checked);
+    const donMntV = document.getElementById('missionsValiderDonMontant');
+    const montantDonV = (donCocheV && donMntV) ? parseFloat(donMntV.value) || 0 : 0;
     const selVehV = document.getElementById('missionsValiderVehicule');
     const vehIdV = selVehV ? selVehV.value : '';
     const vehNomV = (selVehV && vehIdV && selVehV.selectedIndex >= 0) ? selVehV.options[selVehV.selectedIndex].text : '';
@@ -632,17 +818,27 @@ const Missions = {
       ? Frais.getAll().filter(d => (d.interventions || []).some(it => it.numero === i.numero))
       : [];
 
+    let resDonV = null;
+    if (donCocheV && montantDonV > 0 && typeof Dons !== 'undefined' && Dons.enregistrerDonAutomatique) {
+      resDonV = Dons.enregistrerDonAutomatique({
+        interventionId: id,
+        interventionNumero: list[idx].numero,
+        demandeur: list[idx].demandeur,
+        montant: montantDonV,
+        date: list[idx].dateRealisee || Utils.todayISO()
+      });
+    }
+
     let msg = `✅ Mission validée.\n\n📏 Km validés : ${kmChoisi} km`;
     if (depsExistants.length > 0) {
       msg += `\n\n🚗 Déplacement(s) déjà créé(s) : ${depsExistants.map(d => d.numero).join(', ')}`;
     } else if (kmChoisi > 0) {
       msg += '\n\n💡 Pensez à créer les frais avec le bouton 🚗.';
     }
-    alert(msg);
-    if (donCocheV) {
-      if (typeof BricoBol !== 'undefined' && BricoBol.ensureModuleMounted) BricoBol.ensureModuleMounted('interventions');
-      setTimeout(() => { Interventions.saisirDon(id); }, 300);
+    if (resDonV) {
+      msg += `\n\n🎁 Don de ${montantDonV.toFixed(2)} € enregistré automatiquement (recette compta ${resDonV.pieceNum}).`;
     }
+    alert(msg);
   },
 
   // ---------- Modale ASSIGNER ----------
@@ -778,6 +974,19 @@ const Missions = {
                   <span>Don re\u00e7u \u00e0 cette occasion</span>
                 </label>
                 <input type="number" step="0.01" min="0" id="missionsFaitDonMontant" placeholder="Montant en \u20ac" style="display:none;margin-top:8px;padding:9px;border:1px solid var(--border);border-radius:8px;font-size:.88rem;width:100%;">
+              </div>
+              <div style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:16px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                  <strong style="font-size:.88rem;color:var(--text);">\uD83E\uDDF0 Consommables & Mat\u00e9riel</strong>
+                  <button type="button" class="btn btn-ghost" onclick="Missions.ajouterLigneConsommable()" style="font-size:.78rem;padding:4px 8px;background:#eff6ff;color:#2563eb;border:1px solid #bfdbfe;">
+                    \u2795 Ajouter un achat
+                  </button>
+                </div>
+                <div id="missionsFaitConsommablesList"></div>
+                <div id="missionsFaitConsommablesTotalDiv" style="display:none;margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);font-size:.85rem;display:flex;justify-content:space-between;align-items:center;">
+                  <span style="color:var(--text-light);font-size:.82rem;">Total consommables :</span>
+                  <strong id="missionsFaitConsommablesTotal" style="color:#2563eb;font-size:.95rem;">0,00 \u20ac</strong>
+                </div>
               </div>
               <div class="form-group">
                 <label>V\u00e9hicule utilis\u00e9 (\u00e0 rembourser)</label>

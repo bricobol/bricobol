@@ -1,10 +1,11 @@
 // ============================================================
-// MODULE : BÉNÉVOLES & FRAIS — Remboursement + compta
+// MODULE : BÉNÉVOLES & FRAIS — Déplacements & Consommables
 // ============================================================
 
 const Frais = {
 
   _fraisPage: 1,
+  _sousOnglet: 'deplacements', // 'deplacements' | 'consommables'
 
   BAREME_DEFAUT: 0.40,
   repartitionTemp: [],
@@ -38,9 +39,58 @@ const Frais = {
     return 'DEP-' + String(n).padStart(3, '0');
   },
 
+  setSousOnglet(tab) {
+    this._sousOnglet = tab;
+    const btnDep = document.getElementById('fraisTabDeplacements');
+    const btnConso = document.getElementById('fraisTabConsommables');
+    if (btnDep) btnDep.classList.toggle('active', tab === 'deplacements');
+    if (btnConso) btnConso.classList.toggle('active', tab === 'consommables');
+    this.render();
+  },
+
+  getAllConsommables() {
+    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
+    const items = [];
+    inters.forEach(inter => {
+      if (Array.isArray(inter.fraisConsommables) && inter.fraisConsommables.length > 0) {
+        inter.fraisConsommables.forEach(c => {
+          items.push({
+            ...c,
+            interventionId: inter.id,
+            interventionNumero: inter.numero || 'INT',
+            demandeur: inter.demandeur || '',
+            dateIntervention: inter.dateRealisee || inter.datePrevue || inter.dateCreation || ''
+          });
+        });
+      }
+    });
+    return items;
+  },
+
+  getFilteredConsommables() {
+    const q = (document.getElementById('fraisSearch') ? document.getElementById('fraisSearch').value : '').toLowerCase();
+    const filtre = document.getElementById('fraisFilterStatut') ? document.getElementById('fraisFilterStatut').value : '';
+    return this.getAllConsommables().filter(c => {
+      if (q) {
+        const hay = [c.nom, c.typeChoisi, c.fournisseur, c.benevoleNom, c.interventionNumero, c.demandeur, c.comptaPiece].join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (filtre === 'a_rembourser') {
+        if (c.rembourse) return false;
+      } else if (filtre === 'benevole_attente') {
+        if (c.rembourse || c.payeur === 'asso') return false;
+      } else if (filtre === 'asso_attente') {
+        if (c.rembourse || c.payeur !== 'asso') return false;
+      } else if (filtre === 'rembourse') {
+        if (!c.rembourse) return false;
+      }
+      return true;
+    });
+  },
+
   getFiltered() {
-    const q = (document.getElementById('fraisSearch').value || '').toLowerCase();
-    const filtre = document.getElementById('fraisFilterStatut').value;
+    const q = (document.getElementById('fraisSearch') ? document.getElementById('fraisSearch').value : '').toLowerCase();
+    const filtre = document.getElementById('fraisFilterStatut') ? document.getElementById('fraisFilterStatut').value : '';
     return this.getAll().filter(f => {
       if (q) {
         const hay = [f.numero, f.benevole, f.vehiculeProprietaireNom, f.motif, f.trajet].join(' ').toLowerCase();
@@ -55,6 +105,32 @@ const Frais = {
   render() {
     const container = document.getElementById('fraisListContainer');
     if (!container) return;
+
+    // Badge en attente sur l'onglet Consommables
+    const tousConsos = this.getAllConsommables();
+    const nbConsoAttente = tousConsos.filter(c => !c.rembourse).length;
+    const badgeTab = document.getElementById('fraisBadgeConsoAttente');
+    if (badgeTab) {
+      if (nbConsoAttente > 0) {
+        badgeTab.textContent = nbConsoAttente;
+        badgeTab.style.display = 'inline-block';
+      } else {
+        badgeTab.style.display = 'none';
+      }
+    }
+
+    const btnNouveau = document.getElementById('fraisBtnNouveauDeplacement');
+
+    if (this._sousOnglet === 'consommables') {
+      if (btnNouveau) btnNouveau.style.display = 'none';
+      this._renderSousOngletConsommables(container, tousConsos);
+    } else {
+      if (btnNouveau) btnNouveau.style.display = 'inline-block';
+      this._renderSousOngletDeplacements(container);
+    }
+  },
+
+  _renderSousOngletDeplacements(container) {
     const all = this.getAll();
     const list = this.getFiltered();
 
@@ -62,14 +138,33 @@ const Frais = {
     const totalKm = all.reduce((s, f) => s + (f.km || 0), 0);
     const totalRembourse = all.filter(f => f.rembourse).reduce((s, f) => s + (f.montant || 0), 0);
 
-    const elAR = document.getElementById('fraisStatARembourser');
-    const elKm = document.getElementById('fraisStatKm');
-    const elNb = document.getElementById('fraisStatNb');
-    const elTot = document.getElementById('fraisStatTotal');
-    if (elAR) elAR.textContent = aRembourser.toFixed(2) + ' €';
-    if (elKm) elKm.textContent = totalKm.toFixed(0) + ' km';
-    if (elNb) elNb.textContent = all.length;
-    if (elTot) elTot.textContent = totalRembourse.toFixed(2) + ' €';
+    const elStat1Label = document.getElementById('fraisStat1Label');
+    const elStat1Val = document.getElementById('fraisStatARembourser');
+    const elStat1Sub = document.getElementById('fraisStat1Sub');
+    if (elStat1Label) elStat1Label.textContent = 'À rembourser';
+    if (elStat1Val) elStat1Val.textContent = aRembourser.toFixed(2) + ' €';
+    if (elStat1Sub) elStat1Sub.textContent = 'Total en attente';
+
+    const elStat2Label = document.getElementById('fraisStat2Label');
+    const elStat2Val = document.getElementById('fraisStatKm');
+    const elStat2Sub = document.getElementById('fraisStat2Sub');
+    if (elStat2Label) elStat2Label.textContent = 'Kilométrage';
+    if (elStat2Val) elStat2Val.textContent = totalKm.toFixed(0) + ' km';
+    if (elStat2Sub) elStat2Sub.textContent = 'Total parcouru';
+
+    const elStat3Label = document.getElementById('fraisStat3Label');
+    const elStat3Val = document.getElementById('fraisStatNb');
+    const elStat3Sub = document.getElementById('fraisStat3Sub');
+    if (elStat3Label) elStat3Label.textContent = 'Déplacements';
+    if (elStat3Val) elStat3Val.textContent = all.length;
+    if (elStat3Sub) elStat3Sub.textContent = 'Total enregistré';
+
+    const elStat4Label = document.getElementById('fraisStat4Label');
+    const elStat4Val = document.getElementById('fraisStatTotal');
+    const elStat4Sub = document.getElementById('fraisStat4Sub');
+    if (elStat4Label) elStat4Label.textContent = 'Déjà remboursé';
+    if (elStat4Val) elStat4Val.textContent = totalRembourse.toFixed(2) + ' €';
+    if (elStat4Sub) elStat4Sub.textContent = 'Cumul historique';
 
     const cnt = document.getElementById('fraisCount');
     if (cnt) cnt.textContent = `${list.length} déplacement${list.length > 1 ? 's' : ''} · Barème : ${this.getBareme().toFixed(2)} €/km`;
@@ -82,6 +177,102 @@ const Frais = {
     container.innerHTML = list.map(f => this.renderCard(f)).join('');
   },
 
+  _renderSousOngletConsommables(container, tousConsos) {
+    const list = this.getFilteredConsommables();
+
+    const benevolesAttente = tousConsos.filter(c => !c.rembourse && c.payeur !== 'asso').reduce((s, c) => s + (parseFloat(c.montant) || 0), 0);
+    const assoAttente = tousConsos.filter(c => !c.rembourse && c.payeur === 'asso').reduce((s, c) => s + (parseFloat(c.montant) || 0), 0);
+    const totalRegle = tousConsos.filter(c => c.rembourse).reduce((s, c) => s + (parseFloat(c.montant) || 0), 0);
+
+    const elStat1Label = document.getElementById('fraisStat1Label');
+    const elStat1Val = document.getElementById('fraisStatARembourser');
+    const elStat1Sub = document.getElementById('fraisStat1Sub');
+    if (elStat1Label) elStat1Label.textContent = '👤 Bénévoles à rembourser';
+    if (elStat1Val) elStat1Val.textContent = benevolesAttente.toFixed(2) + ' €';
+    if (elStat1Sub) elStat1Sub.textContent = 'Dépenses à valider';
+
+    const elStat2Label = document.getElementById('fraisStat2Label');
+    const elStat2Val = document.getElementById('fraisStatKm');
+    const elStat2Sub = document.getElementById('fraisStat2Sub');
+    if (elStat2Label) elStat2Label.textContent = '🏢 Asso à créditer';
+    if (elStat2Val) elStat2Val.textContent = assoAttente.toFixed(2) + ' €';
+    if (elStat2Sub) elStat2Sub.textContent = 'Recettes à encaisser';
+
+    const elStat3Label = document.getElementById('fraisStat3Label');
+    const elStat3Val = document.getElementById('fraisStatNb');
+    const elStat3Sub = document.getElementById('fraisStat3Sub');
+    if (elStat3Label) elStat3Label.textContent = 'Articles';
+    if (elStat3Val) elStat3Val.textContent = tousConsos.length;
+    if (elStat3Sub) elStat3Sub.textContent = 'Total consommables';
+
+    const elStat4Label = document.getElementById('fraisStat4Label');
+    const elStat4Val = document.getElementById('fraisStatTotal');
+    const elStat4Sub = document.getElementById('fraisStat4Sub');
+    if (elStat4Label) elStat4Label.textContent = '✅ Déjà validé compta';
+    if (elStat4Val) elStat4Val.textContent = totalRegle.toFixed(2) + ' €';
+    if (elStat4Sub) elStat4Sub.textContent = 'Remboursé ou crédité';
+
+    const cnt = document.getElementById('fraisCount');
+    if (cnt) cnt.textContent = `${list.length} article${list.length > 1 ? 's' : ''} consommable${list.length > 1 ? 's' : ''}`;
+
+    if (list.length === 0) {
+      container.innerHTML = '<div class="card"><div class="empty-state">Aucun consommable enregistré. Les consommables sont saisis lors de la validation des interventions dans « Missions ».</div></div>';
+      return;
+    }
+
+    container.innerHTML = list.map(c => this.renderConsommableCard(c)).join('');
+  },
+
+  renderConsommableCard(c) {
+    const isBenevole = c.payeur !== 'asso';
+    const isRegle = !!c.rembourse;
+    const statutClass = isRegle ? 'success' : (isBenevole ? 'warning' : 'orange');
+    const badgeStatut = isRegle
+      ? `<span class="badge badge-success">✓ ${isBenevole ? 'Remboursé bénévole' : 'Crédité asso'}</span>`
+      : (isBenevole
+          ? '<span class="badge badge-warning">⏳ À rembourser au bénévole</span>'
+          : '<span class="badge" style="background:#fed7aa;color:#9a3412;">⏳ À créditer au compte asso</span>');
+    const tiersLibelle = isBenevole
+      ? `👤 Avancé par : <strong>${Utils.escapeHtml(c.benevoleNom || 'Bénévole')}</strong>`
+      : `🏢 Fourni par l'asso / Réglé par adhérent : <strong>${Utils.escapeHtml(c.demandeur || 'Association')}</strong>`;
+
+    return `
+      <div class="adh-card statut-${statutClass}" style="border-left:5px solid ${isRegle ? '#16a34a' : (isBenevole ? '#f59e0b' : '#ea580c')};margin-bottom:8px;cursor:pointer;" onclick="Frais.openConsommableDetail('${c.interventionId}', '${c.id}')">
+        <div class="adh-card-info">
+          <div class="adh-card-name" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+            <div>
+              <span class="adh-card-numero" style="background:#f1f5f9;color:#0f172a;padding:2px 6px;border-radius:4px;font-size:.78rem;">🧰 ${Utils.escapeHtml(c.interventionNumero || 'INT')}</span>
+              <strong>${Utils.escapeHtml(c.nom || c.typeChoisi || 'Consommable')}</strong>
+            </div>
+            <div style="font-size:1.15rem;font-weight:800;color:${isRegle ? 'var(--success)' : (isBenevole ? '#d97706' : '#ea580c')};">
+              ${(c.montant || 0).toFixed(2)} €
+            </div>
+          </div>
+          <div class="adh-card-details" style="margin-top:6px;font-size:.85rem;line-height:1.5;">
+            ${tiersLibelle}<br>
+            🛠️ Intervention : <strong>${Utils.escapeHtml(c.interventionNumero)}</strong> — ${Utils.escapeHtml(c.demandeur || 'Demandeur')} · 📅 ${Utils.formatDate(c.dateIntervention)}<br>
+            ${c.fournisseur ? `🏪 Fournisseur : <em>${Utils.escapeHtml(c.fournisseur)}</em><br>` : ''}
+            ${badgeStatut}
+            ${c.comptaPiece ? ` · 💰 Écriture compta : <strong>${Utils.escapeHtml(c.comptaPiece)}</strong>` : ''}
+            ${c.dateRemboursement ? ` · 📅 Réglé le ${Utils.formatDate(c.dateRemboursement)} (${Utils.escapeHtml(c.modeRemboursement || '')})` : ''}
+          </div>
+        </div>
+        <div class="adh-card-actions" style="display:flex;flex-direction:row;align-items:center;gap:6px;justify-content:flex-end;">
+          ${!isRegle ? `
+            <button class="btn ${isBenevole ? 'btn-success' : ''}" style="${!isBenevole ? 'background:#ea580c;color:#fff;' : ''}font-size:.82rem;padding:7px 11px;white-space:nowrap;" onclick="event.stopPropagation();Frais.openRembourseConsommableModal('${c.interventionId}', '${c.id}')">
+              ${isBenevole ? '✅ Rembourser' : '💰 Créditer l\'asso'}
+            </button>
+          ` : `
+            <button class="btn btn-warning" style="font-size:.78rem;padding:6px 10px;white-space:nowrap;" onclick="event.stopPropagation();Frais.annulerRembourseConsommable('${c.interventionId}', '${c.id}')" title="Annuler le règlement compta et remettre en attente">
+              ↩️ Annuler règlement
+            </button>
+          `}
+          <button class="adh-btn-edit" onclick="event.stopPropagation();Frais.openConsommableEditModal('${c.interventionId}', '${c.id}')" title="Modifier le consommable">✏️</button>
+          <button class="adh-btn-del" onclick="event.stopPropagation();Frais.supprimerConsommable('${c.interventionId}', '${c.id}')" title="Supprimer">🗑️</button>
+        </div>
+      </div>`;
+  },
+
   _trajetDetaille(f) {
     const inter = f.interventions || [];
     if (inter.length > 0 && typeof inter[0] === 'object' && inter[0].numero) {
@@ -89,7 +280,6 @@ const Frais = {
         let s = Utils.escapeHtml(r.numero);
         let nom = r.nom;
         let type = r.type;
-        // Fallback : chercher dans les interventions actuelles si manquant
         if ((!nom || !type) && typeof Interventions !== 'undefined') {
           const info = Interventions.getAll().find(x => x.numero === r.numero);
           if (info) {
@@ -138,18 +328,6 @@ const Frais = {
           <button class="adh-btn-del" onclick="event.stopPropagation();Frais.remove(${f.id})" title="Supprimer">🗑️</button>
         </div>
       </div>`;
-  },
-
-  preRemplirTournee(numeros, benevoleNom, vehiculeNom) {
-    if (!Array.isArray(numeros) || numeros.length === 0) { alert('Aucune intervention fournie.'); return; }
-    this.openForm();
-    document.getElementById('fraisBenevole').value = benevoleNom || '';
-    document.getElementById('fraisVehiculeProprietaire').value = vehiculeNom || benevoleNom || '';
-    this.repartitionTemp = numeros.map(num => ({ numero: num, kmIndividuel: 0, part: 0 }));
-    this.refreshInterventionsList();
-    this.renderRepartition();
-    this.updateMontant();
-    this._majDetail();
   },
 
   openForm(id = null) {
@@ -235,12 +413,12 @@ const Frais = {
         });
       }
       if (!adh) return '';
-  const v = (adh.ville || '').trim();
-  const cp = (adh.cp || '').trim();
-  const isNum = v !== '' && v.split('').every(ch => ch >= '0' && ch <= '9');
-  if (v && !isNum) return v;
-  if (cp) return cp;
-  return v;
+      const v = (adh.ville || '').trim();
+      const cp = (adh.cp || '').trim();
+      const isNum = v !== '' && v.split('').every(ch => ch >= '0' && ch <= '9');
+      if (v && !isNum) return v;
+      if (cp) return cp;
+      return v;
     };
     sel.innerHTML = pageList.map(i => {
       const dateStr = i.datePrevue ? (() => { const d = i.datePrevue.split('-'); return d[2] + '/' + d[1] + '/' + d[0].slice(2); })() : 'A pl.';
@@ -296,7 +474,7 @@ const Frais = {
       const existing = this.repartitionTemp.find(r => r.numero === num);
       return existing || { numero: num, kmIndividuel: 0, part: 0 };
     });
-        this.repartitionTemp = newRep;
+    this.repartitionTemp = newRep;
     const _champVeh = document.getElementById('fraisVehiculeProprietaire');
     if (_champVeh && !_champVeh.value.trim()) {
       for (const _num of Array.from(resultat)) {
@@ -655,7 +833,7 @@ const Frais = {
   },
 
   // ============================================================
-  // REMBOURSEMENT
+  // REMBOURSEMENT DÉPLACEMENT KILOMÉTRIQUE
   // ============================================================
 
   openRembourseModal(id) {
@@ -743,15 +921,418 @@ const Frais = {
     alert(`✅ Remboursement enregistré.\n\n💶 ${montant.toFixed(2)} € — ${mode}\n💰 Écriture compta : ${piece}`);
   },
 
+  // ============================================================
+  // VALIDATION & REMBOURSEMENT CONSOMMABLES (POUR LA COMPTA)
+  // ============================================================
+
+  openRembourseConsommableModal(interventionId, consoId) {
+    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
+    const inter = inters.find(i => String(i.id) === String(interventionId));
+    if (!inter || !Array.isArray(inter.fraisConsommables)) {
+      alert('Intervention ou consommable introuvable.');
+      return;
+    }
+    const conso = inter.fraisConsommables.find(c => String(c.id) === String(consoId));
+    if (!conso) {
+      alert('Consommable introuvable.');
+      return;
+    }
+    const isBenevole = conso.payeur !== 'asso';
+
+    document.getElementById('fraisConsoRembInterId').value = inter.id;
+    document.getElementById('fraisConsoRembConsoId').value = conso.id;
+    document.getElementById('fraisConsoRembTitre').textContent = isBenevole
+      ? '✅ Rembourser le bénévole'
+      : '💰 Créditer le compte association';
+    document.getElementById('fraisConsoRembSousTitre').textContent = isBenevole
+      ? `Remboursement de frais avancés pour l'intervention ${inter.numero}`
+      : `Encaissement / Crédit pour matériel fourni sur l'intervention ${inter.numero}`;
+    document.getElementById('fraisConsoRembBeneficiaire').textContent = isBenevole
+      ? (conso.benevoleNom || 'Bénévole')
+      : 'Compte de l\'Association (recette)';
+    document.getElementById('fraisConsoRembArticle').textContent = (conso.nom || conso.typeChoisi) + (conso.fournisseur ? ' (' + conso.fournisseur + ')' : '');
+    document.getElementById('fraisConsoRembMontant').textContent = (conso.montant || 0).toFixed(2) + ' €';
+    document.getElementById('fraisConsoRembDate').value = Utils.todayISO();
+    document.getElementById('fraisConsoRembMode').value = isBenevole ? 'Virement' : 'Espèces';
+    document.getElementById('fraisConsoRembNotes').value = '';
+    const btn = document.getElementById('fraisConsoRembBtnValider');
+    if (btn) {
+      btn.textContent = isBenevole
+        ? '💾 Valider et créer la dépense (DEP)'
+        : '💾 Valider et créditer le compte (REC)';
+    }
+
+    document.getElementById('fraisConsommableRembourseModal').classList.add('active');
+  },
+
+  closeRembourseConsommableModal() {
+    const m = document.getElementById('fraisConsommableRembourseModal');
+    if (m) m.classList.remove('active');
+  },
+
+  confirmerRembourseConsommable(event) {
+    event.preventDefault();
+    const interId = document.getElementById('fraisConsoRembInterId').value;
+    const consoId = document.getElementById('fraisConsoRembConsoId').value;
+    const dateRemb = document.getElementById('fraisConsoRembDate').value;
+    const mode = document.getElementById('fraisConsoRembMode').value;
+    const note = document.getElementById('fraisConsoRembNotes').value.trim();
+
+    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
+    const idxInter = inters.findIndex(i => String(i.id) === String(interId));
+    if (idxInter === -1) { alert('Intervention introuvable.'); return; }
+
+    const inter = inters[idxInter];
+    if (!Array.isArray(inter.fraisConsommables)) { alert('Consommables introuvables.'); return; }
+
+    const idxConso = inter.fraisConsommables.findIndex(c => String(c.id) === String(consoId));
+    if (idxConso === -1) { alert('Consommable introuvable.'); return; }
+
+    const c = inter.fraisConsommables[idxConso];
+    const montant = parseFloat(c.montant) || 0;
+    if (montant <= 0) { alert('Le montant est nul.'); return; }
+
+    const isBenevole = c.payeur !== 'asso';
+
+    // 1) Créer l'écriture comptable
+    const comptaList = (typeof Compta !== 'undefined') ? Compta.getAll() : Storage.getEntries();
+    const comptaId = Date.now() + Math.random();
+
+    let pieceNum = '';
+    let entry = null;
+
+    if (isBenevole) {
+      // Dépense : remboursement du bénévole
+      const countDep = comptaList.filter(e => e.type === 'depense').length + 1;
+      pieceNum = 'DEP-' + String(countDep).padStart(3, '0');
+      entry = {
+        id: comptaId,
+        type: 'depense',
+        date: dateRemb || Utils.todayISO(),
+        piece: pieceNum,
+        yapla: '-',
+        tiers: c.benevoleNom || 'Bénévole',
+        intervention: inter.numero || 'Aucune',
+        paiement: mode,
+        items: [{
+          name: '🧰 ' + (c.nom || c.typeChoisi) + (c.fournisseur ? ' (' + c.fournisseur + ')' : ''),
+          amount: montant,
+          category: 'variable'
+        }],
+        total: montant,
+        source: 'consommable-remboursement',
+        notes: note || `Remboursement consommable intervention ${inter.numero}`
+      };
+    } else {
+      // Recette : encaissement / crédit au compte de l'association
+      const countRec = comptaList.filter(e => e.type === 'recette').length + 1;
+      pieceNum = 'REC-' + String(countRec).padStart(3, '0');
+      entry = {
+        id: comptaId,
+        type: 'recette',
+        date: dateRemb || Utils.todayISO(),
+        piece: pieceNum,
+        yapla: '-',
+        tiers: inter.demandeur || 'Association',
+        intervention: inter.numero || 'Aucune',
+        paiement: mode,
+        items: [{
+          name: '🧰 Fourniture matériel / consommable : ' + (c.nom || c.typeChoisi) + (c.fournisseur ? ' (' + c.fournisseur + ')' : ''),
+          amount: montant,
+          category: 'vente'
+        }],
+        total: montant,
+        source: 'consommable-recette',
+        notes: note || `Consommable fourni sur intervention ${inter.numero}`
+      };
+    }
+
+    comptaList.push(entry);
+    if (typeof Compta !== 'undefined') Compta.saveAll(comptaList);
+    else Storage.saveEntries(comptaList);
+
+    // 2) Mettre à jour l'intervention
+    c.rembourse = true;
+    c.dateRemboursement = dateRemb;
+    c.modeRemboursement = mode;
+    c.comptaPiece = pieceNum;
+    c.noteRemboursement = note;
+
+    Storage.saveInterventions(inters);
+
+    // 3) Rafraîchir les vues
+    if (typeof Compta !== 'undefined') Compta.render();
+    if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
+    this.render();
+    this.closeRembourseConsommableModal();
+    BricoBol.updateStorageInfo();
+
+    const actionMsg = isBenevole ? 'Remboursement bénévole validé' : 'Crédit compte association validé';
+    alert(`✅ ${actionMsg}.\n\n💶 ${montant.toFixed(2)} € — ${mode}\n💰 Écriture compta : ${pieceNum}`);
+  },
+
+  // ============================================================
+  // FICHE DÉTAIL & GESTION DU CONSOMMABLE (MODIFIER / ANNULER / SUPPRIMER)
+  // ============================================================
+
+  openConsommableDetail(interventionId, consoId) {
+    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
+    const inter = inters.find(i => String(i.id) === String(interventionId));
+    if (!inter || !Array.isArray(inter.fraisConsommables)) return;
+    const c = inter.fraisConsommables.find(x => String(x.id) === String(consoId));
+    if (!c) return;
+
+    const isBenevole = c.payeur !== 'asso';
+    const isRegle = !!c.rembourse;
+    const statutBadge = isRegle
+      ? `<span class="badge badge-success">✓ ${isBenevole ? 'Remboursé bénévole' : 'Crédité asso'}</span>`
+      : (isBenevole
+          ? '<span class="badge badge-warning">⏳ À rembourser au bénévole</span>'
+          : '<span class="badge" style="background:#fed7aa;color:#9a3412;">⏳ À créditer au compte asso</span>');
+
+    const body = document.getElementById('fraisConsommableDetailBody');
+    if (!body) return;
+
+    body.innerHTML = `
+      <div style="padding-bottom:14px;border-bottom:1px solid var(--border);margin-bottom:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <div style="font-size:1.25rem;font-weight:800;">${Utils.escapeHtml(c.nom || c.typeChoisi || 'Article')}</div>
+          ${statutBadge}
+        </div>
+        <div style="color:var(--text-light);font-size:.85rem;margin-top:4px;">Intervention : <strong>${Utils.escapeHtml(inter.numero)}</strong> — ${Utils.escapeHtml(inter.demandeur || '—')}</div>
+      </div>
+
+      <div class="adh-detail-section">
+        <h4>Montant & Fournisseur</h4>
+        <p style="font-size:1.35rem;font-weight:800;color:${isRegle ? 'var(--success)' : (isBenevole ? '#d97706' : '#ea580c')};margin-bottom:4px;">
+          ${(c.montant || 0).toFixed(2)} €
+        </p>
+        <p>🏪 Fournisseur : <strong>${Utils.escapeHtml(c.fournisseur || 'Non précisé')}</strong></p>
+      </div>
+
+      <div class="adh-detail-section">
+        <h4>Prise en charge</h4>
+        <p>${isBenevole ? '👤 Avancé par le bénévole : <strong>' + Utils.escapeHtml(c.benevoleNom || 'Bénévole non spécifié') + '</strong>' : '🏢 Fourni par l\'association / Réglé par l\'adhérent'}</p>
+        <p style="font-size:.82rem;color:var(--text-light);margin-top:2px;">
+          ${isBenevole ? '💡 Ce montant doit être remboursé au bénévole par l\'association.' : '💡 Ce montant crédite le compte de l\'association lors de l\'encaissement.'}
+        </p>
+      </div>
+
+      ${isRegle ? `
+        <div class="adh-detail-section" style="background:#f0fdf4;border:1px solid #86efac;">
+          <h4 style="color:#166534;">✅ Règlement comptable validé</h4>
+          <p style="font-size:.88rem;">📅 Date de règlement : <strong>${Utils.formatDate(c.dateRemboursement)}</strong></p>
+          ${c.modeRemboursement ? `<p style="font-size:.88rem;">💳 Mode : <strong>${Utils.escapeHtml(c.modeRemboursement)}</strong></p>` : ''}
+          ${c.comptaPiece ? `<p style="font-size:.88rem;">💰 Écriture compta : <strong>${Utils.escapeHtml(c.comptaPiece)}</strong></p>` : ''}
+          ${c.noteRemboursement ? `<p style="font-size:.88rem;">📝 Note : ${Utils.escapeHtml(c.noteRemboursement)}</p>` : ''}
+        </div>
+      ` : ''}
+
+      <div class="adh-detail-actions" style="margin-top:20px;display:flex;gap:8px;flex-wrap:wrap;">
+        ${!isRegle ? `
+          <button class="btn ${isBenevole ? 'btn-success' : ''}" style="${!isBenevole ? 'background:#ea580c;color:#fff;' : ''}" onclick="Frais.closeConsommableDetail();Frais.openRembourseConsommableModal('${inter.id}', '${c.id}')">
+            ${isBenevole ? '✅ Rembourser le bénévole' : '💰 Créditer le compte asso'}
+          </button>
+        ` : `
+          <button class="btn btn-warning" onclick="Frais.annulerRembourseConsommable('${inter.id}', '${c.id}')">
+            ↩️ Annuler le règlement compta
+          </button>
+        `}
+        <button class="btn btn-secondary" onclick="Frais.closeConsommableDetail();Frais.openConsommableEditModal('${inter.id}', '${c.id}')">
+          ✏️ Modifier
+        </button>
+        <button class="btn btn-danger" onclick="Frais.supprimerConsommable('${inter.id}', '${c.id}')">
+          🗑️ Supprimer
+        </button>
+      </div>
+    `;
+
+    document.getElementById('fraisConsommableDetailModal').classList.add('active');
+  },
+
+  closeConsommableDetail() {
+    const m = document.getElementById('fraisConsommableDetailModal');
+    if (m) m.classList.remove('active');
+  },
+
+  openConsommableEditModal(interventionId, consoId) {
+    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
+    const inter = inters.find(i => String(i.id) === String(interventionId));
+    if (!inter || !Array.isArray(inter.fraisConsommables)) return;
+    const c = inter.fraisConsommables.find(x => String(x.id) === String(consoId));
+    if (!c) return;
+
+    document.getElementById('fraisConsoEditInterId').value = inter.id;
+    document.getElementById('fraisConsoEditConsoId').value = c.id;
+    document.getElementById('fraisConsoEditNom').value = c.nom || c.typeChoisi || '';
+    document.getElementById('fraisConsoEditMontant').value = (c.montant !== undefined && c.montant !== null) ? c.montant : '';
+    document.getElementById('fraisConsoEditFournisseur').value = c.fournisseur || '';
+
+    const selBenev = document.getElementById('fraisConsoEditBenevole');
+    if (selBenev && typeof Storage !== 'undefined' && Storage.getAdherents) {
+      const benevoles = Storage.getAdherents()
+        .filter(a => a.type === 'Bénévole' || (a.type === 'Adhérent bénéficiaire' && a.aussiBenevole))
+        .map(a => `${a.prenom} ${a.nom}`.trim())
+        .sort((a, b) => a.localeCompare(b));
+
+      selBenev.innerHTML = benevoles.map(nom => `<option value="${Utils.escapeHtml(nom)}"${nom === (c.benevoleNom || '') ? ' selected' : ''}>${Utils.escapeHtml(nom)}</option>`).join('');
+    }
+
+    const payeurSel = document.getElementById('fraisConsoEditPayeur');
+    if (payeurSel) {
+      payeurSel.value = c.payeur === 'asso' ? 'asso' : 'benevole';
+      this.togglePayeurEditConsommable(payeurSel.value);
+    }
+
+    document.getElementById('fraisConsommableEditModal').classList.add('active');
+  },
+
+  togglePayeurEditConsommable(val) {
+    const divBenev = document.getElementById('fraisConsoEditBenevoleContainer');
+    if (divBenev) {
+      divBenev.style.display = val === 'benevole' ? 'block' : 'none';
+    }
+  },
+
+  closeConsommableEditModal() {
+    const m = document.getElementById('fraisConsommableEditModal');
+    if (m) m.classList.remove('active');
+  },
+
+  saveConsommableEdit(event) {
+    event.preventDefault();
+    const interId = document.getElementById('fraisConsoEditInterId').value;
+    const consoId = document.getElementById('fraisConsoEditConsoId').value;
+    const nom = document.getElementById('fraisConsoEditNom').value.trim();
+    const montant = parseFloat(document.getElementById('fraisConsoEditMontant').value) || 0;
+    const fournisseur = document.getElementById('fraisConsoEditFournisseur').value.trim();
+    const payeur = document.getElementById('fraisConsoEditPayeur').value;
+    const selBenev = document.getElementById('fraisConsoEditBenevole');
+    const benevoleNom = (payeur === 'benevole' && selBenev) ? selBenev.value : '';
+
+    if (!nom) { alert('Précisez le nom de l\'article.'); return; }
+    if (montant < 0) { alert('Le montant ne peut pas être négatif.'); return; }
+
+    const inters = Storage.getInterventions();
+    const idxInter = inters.findIndex(i => String(i.id) === String(interId));
+    if (idxInter === -1) { alert('Intervention introuvable.'); return; }
+
+    const inter = inters[idxInter];
+    if (!Array.isArray(inter.fraisConsommables)) return;
+    const idxConso = inter.fraisConsommables.findIndex(c => String(c.id) === String(consoId));
+    if (idxConso === -1) { alert('Consommable introuvable.'); return; }
+
+    const c = inter.fraisConsommables[idxConso];
+    c.nom = nom;
+    c.montant = montant;
+    c.fournisseur = fournisseur;
+    c.payeur = payeur;
+    c.benevoleNom = benevoleNom;
+
+    // Si une pièce compta existe déjà, mettre à jour le montant et le tiers dans la compta
+    if (c.comptaPiece && typeof Storage !== 'undefined' && Storage.getEntries) {
+      const entries = Storage.getEntries();
+      const idxEntry = entries.findIndex(e => e.piece === c.comptaPiece);
+      if (idxEntry !== -1) {
+        entries[idxEntry].total = montant;
+        if (entries[idxEntry].items && entries[idxEntry].items[0]) {
+          entries[idxEntry].items[0].name = '🧰 ' + nom + (fournisseur ? ' (' + fournisseur + ')' : '');
+          entries[idxEntry].items[0].amount = montant;
+        }
+        if (payeur === 'benevole') {
+          entries[idxEntry].tiers = benevoleNom || 'Bénévole';
+        } else {
+          entries[idxEntry].tiers = inter.demandeur || 'Association';
+        }
+        Storage.saveEntries(entries);
+        if (typeof Compta !== 'undefined' && Compta.render) Compta.render();
+      }
+    }
+
+    Storage.saveInterventions(inters);
+    this.closeConsommableEditModal();
+    this.render();
+    if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
+    BricoBol.updateStorageInfo();
+
+    alert('✅ Consommable mis à jour avec succès.');
+  },
+
+  annulerRembourseConsommable(interventionId, consoId) {
+    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
+    const inter = inters.find(i => String(i.id) === String(interventionId));
+    if (!inter || !Array.isArray(inter.fraisConsommables)) return;
+    const c = inter.fraisConsommables.find(x => String(x.id) === String(consoId));
+    if (!c) return;
+
+    const pieceMsg = c.comptaPiece ? `\n\n💰 L'écriture comptable ${c.comptaPiece} sera également supprimée du grand livre.` : '';
+    if (!confirm(`Annuler le règlement de "${c.nom || c.typeChoisi}" (${(c.montant || 0).toFixed(2)} €) ?${pieceMsg}\n\nL'article repassera en attente de validation.`)) return;
+
+    if (c.comptaPiece && typeof Storage !== 'undefined' && Storage.getEntries) {
+      const entries = Storage.getEntries().filter(e => e.piece !== c.comptaPiece);
+      Storage.saveEntries(entries);
+      if (typeof Compta !== 'undefined' && Compta.render) Compta.render();
+    }
+
+    c.rembourse = false;
+    c.dateRemboursement = '';
+    c.modeRemboursement = '';
+    c.comptaPiece = '';
+    c.noteRemboursement = '';
+
+    Storage.saveInterventions(inters);
+    this.closeConsommableDetail();
+    this.render();
+    if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
+    BricoBol.updateStorageInfo();
+
+    alert('✅ Règlement annulé. L\'article est de nouveau en attente dans Bénévoles & Frais.');
+  },
+
+  supprimerConsommable(interventionId, consoId) {
+    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
+    const inter = inters.find(i => String(i.id) === String(interventionId));
+    if (!inter || !Array.isArray(inter.fraisConsommables)) return;
+    const c = inter.fraisConsommables.find(x => String(x.id) === String(consoId));
+    if (!c) return;
+
+    const pieceMsg = c.comptaPiece ? `\n\n⚠️ L'écriture comptable liée (${c.comptaPiece}) sera aussi retirée de la compta.` : '';
+    if (!confirm(`Supprimer définitivement l'article "${c.nom || c.typeChoisi}" (${(c.montant || 0).toFixed(2)} €) de l'intervention ${inter.numero} ?${pieceMsg}`)) return;
+
+    if (c.comptaPiece && typeof Storage !== 'undefined' && Storage.getEntries) {
+      const entries = Storage.getEntries().filter(e => e.piece !== c.comptaPiece);
+      Storage.saveEntries(entries);
+      if (typeof Compta !== 'undefined' && Compta.render) Compta.render();
+    }
+
+    inter.fraisConsommables = inter.fraisConsommables.filter(x => String(x.id) !== String(consoId));
+
+    Storage.saveInterventions(inters);
+    this.closeConsommableDetail();
+    this.render();
+    if (typeof Interventions !== 'undefined' && Interventions.render) Interventions.render();
+    if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
+    BricoBol.updateStorageInfo();
+
+    alert('✅ Consommable supprimé.');
+  },
+
+  // ============================================================
+  // FICHE DÉPLACEMENT (CORRECTION BUG _propVeh INCLUSE)
+  // ============================================================
+
   openDetail(id) {
     const f = this.getAll().find(x => x.id === id);
     if (!f) return;
     const statut = f.rembourse ? '<span class="badge badge-success">Remboursé</span>' : '<span class="badge badge-warning">À rembourser</span>';
+    const _pVeh = (typeof Storage !== 'undefined' && Storage.getParametres) ? Storage.getParametres() : {};
+    const _defVeh = _pVeh.vehiculeDefautNom || '';
+    let _propVeh = f.vehiculeProprietaireNom || '';
+    if ((!_propVeh || _propVeh === f.benevole) && _defVeh) _propVeh = _defVeh;
 
     let repartitionHTML = '';
     const inter = f.interventions || [];
     if (inter.length === 1 && typeof inter[0] === 'object' && inter[0].part !== undefined) {
-      // === Cas 1 seule intervention : affichage simple ===
       const r = inter[0];
       repartitionHTML = `
         <div class="adh-detail-section" style="background:#eff6ff;border:1px solid #bfdbfe;">
@@ -763,12 +1344,11 @@ const Frais = {
             <strong style="color:#1e40af;">${(f.montant || 0).toFixed(2)} €</strong>
           </div>
           <div style="display:flex;justify-content:space-between;padding:10px 0 0;border-top:2px solid #1e40af;margin-top:6px;">
-            <span style="color:#166534;font-weight:800;">💵 À REMBOURSER AU PROPRI\u00c9TAIRE DU V\u00c9HICULE</span>
+            <span style="color:#166534;font-weight:800;">💵 À REMBOURSER AU PROPRIÉTAIRE DU VÉHICULE</span>
             <strong style="color:#166534;font-size:1.15rem;">${(f.montant || 0).toFixed(2)} €</strong>
           </div>
         </div>`;
     } else if (inter.length > 1 && typeof inter[0] === 'object' && inter[0].part !== undefined) {
-      // === Cas tournée groupée : prorata complet ===
       const totalKmInd = inter.reduce((s, r) => s + (r.kmIndividuel || 0), 0);
       const totalVirtuel = totalKmInd * (f.bareme || 0.40);
       const economie = totalVirtuel - (f.montant || 0);
@@ -811,7 +1391,7 @@ const Frais = {
             💰 Économie réalisée = <strong style="color:var(--success);">${economie.toFixed(2)} €</strong>
           </div>
           <div style="display:flex;justify-content:space-between;padding:10px 0 0;border-top:2px solid var(--success);margin-top:8px;">
-            <span style="color:#166534;font-weight:800;">💵 À REMBOURSER AU PROPRI\u00c9TAIRE DU V\u00c9HICULE</span>
+            <span style="color:#166534;font-weight:800;">💵 À REMBOURSER AU PROPRIÉTAIRE DU VÉHICULE</span>
             <strong style="color:#166534;font-size:1.15rem;">${(f.montant || 0).toFixed(2)} €</strong>
           </div>
         </div>`;
@@ -850,8 +1430,8 @@ const Frais = {
         <p>👤 ${Utils.escapeHtml(f.benevole)}</p>
       </div>
       <div class="adh-detail-section">
-        <h4>Propri\u00e9taire du v\u00e9hicule (\u00e0 rembourser)</h4>
-        <p>\uD83D\uDE97 ${_propVeh && _propVeh !== f.benevole ? Utils.escapeHtml(_propVeh) : Utils.escapeHtml(f.benevole) + ' <em style="color:var(--text-light);font-size:.8rem;">(m\u00eame que le b\u00e9n\u00e9vole)</em>'}</p>
+        <h4>Propriétaire du véhicule (à rembourser)</h4>
+        <p>🚗 ${_propVeh && _propVeh !== f.benevole ? Utils.escapeHtml(_propVeh) : Utils.escapeHtml(f.benevole) + ' <em style="color:var(--text-light);font-size:.8rem;">(même que le bénévole)</em>'}</p>
       </div>
       <div class="adh-detail-section">
         <h4>Trajet global</h4>
@@ -946,6 +1526,28 @@ const Frais = {
   closeDetail() { document.getElementById('fraisDetailModal').classList.remove('active'); },
 
   exportCSV() {
+    if (this._sousOnglet === 'consommables') {
+      const list = this.getAllConsommables();
+      if (list.length === 0) { alert('Aucun consommable.'); return; }
+      const headers = ['Intervention','Demandeur','Date','Article','Fournisseur','Montant','Payeur','Bénévole','Remboursé/Crédité','Date règlement','Mode','Compta'];
+      let csv = headers.join(';') + '\n';
+      list.forEach(c => {
+        const row = [
+          c.interventionNumero, c.demandeur, c.dateIntervention, c.nom || c.typeChoisi, c.fournisseur, (c.montant || 0).toFixed(2),
+          c.payeur === 'asso' ? 'Association' : 'Bénévole', c.benevoleNom || '', c.rembourse ? 'Oui' : 'Non',
+          c.dateRemboursement || '', c.modeRemboursement || '', c.comptaPiece || ''
+        ].map(v => `"${String(v || '').replace(/"/g, '""')}"`).join(';');
+        csv += row + '\n';
+      });
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = 'consommables_bricobol.csv';
+      link.click();
+      URL.revokeObjectURL(link.href);
+      return;
+    }
+
     const list = this.getAll();
     if (list.length === 0) { alert('Aucun déplacement.'); return; }
     const headers = ['Numéro','Date','Bénévole','Trajet','Motif','Km total','Barème','Coût réel','Remboursé','Date remboursement','Mode','Compta','Répartition'];
@@ -970,45 +1572,60 @@ const Frais = {
     return `
       <section class="view" id="view-frais">
         <div class="view-header" style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px;">
-          <div><h1>Bénévoles & Frais</h1><p>Déplacements kilométriques et remboursements</p></div>
+          <div><h1>Bénévoles & Frais</h1><p>Déplacements kilométriques, consommables et remboursements compta</p></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn btn-ghost" onclick="Frais.exportCSV()">📥 Export CSV</button>
-            <button class="btn" onclick="Frais.openForm()">➕ Nouveau déplacement</button>
+            <button class="btn" id="fraisBtnNouveauDeplacement" onclick="Frais.openForm()">➕ Nouveau déplacement</button>
           </div>
         </div>
+
+        <!-- Sous-onglets Déplacements / Consommables -->
+        <div class="param-tabs" style="margin-bottom:16px;">
+          <button type="button" class="param-tab active" id="fraisTabDeplacements" onclick="Frais.setSousOnglet('deplacements')">
+            🚗 Déplacements kilométriques
+          </button>
+          <button type="button" class="param-tab" id="fraisTabConsommables" onclick="Frais.setSousOnglet('consommables')">
+            🧰 Consommables & Matériel <span id="fraisBadgeConsoAttente" class="badge badge-warning" style="display:none;margin-left:6px;font-size:.7rem;padding:2px 6px;">0</span>
+          </button>
+        </div>
+
         <div class="stats-grid">
-          <div class="stat-card warning clickable" onclick="Frais.openARembourserModal()" title="Voir les déplacements à rembourser">
-            <div class="stat-label">À rembourser</div>
+          <div class="stat-card warning clickable" onclick="Frais.openARembourserModal()" title="Voir les éléments en attente">
+            <div class="stat-label" id="fraisStat1Label">À rembourser</div>
             <div class="stat-value" id="fraisStatARembourser">0,00 €</div>
-            <div class="stat-sub">Total en attente</div>
+            <div class="stat-sub" id="fraisStat1Sub">Total en attente</div>
           </div>
-          <div class="stat-card clickable" onclick="Frais.openKmModal()" title="Voir le kilométrage">
-            <div class="stat-label">Kilométrage</div>
+          <div class="stat-card clickable" onclick="Frais.openKmModal()" title="Voir le détail">
+            <div class="stat-label" id="fraisStat2Label">Kilométrage</div>
             <div class="stat-value" id="fraisStatKm">0 km</div>
-            <div class="stat-sub">Total parcouru</div>
+            <div class="stat-sub" id="fraisStat2Sub">Total parcouru</div>
           </div>
-          <div class="stat-card orange clickable" onclick="Frais.openDeplacementsModal()" title="Voir tous les déplacements">
-            <div class="stat-label">Déplacements</div>
+          <div class="stat-card orange clickable" onclick="Frais.openDeplacementsModal()" title="Voir tous les enregistrements">
+            <div class="stat-label" id="fraisStat3Label">Déplacements</div>
             <div class="stat-value" id="fraisStatNb">0</div>
-            <div class="stat-sub">Total enregistré</div>
+            <div class="stat-sub" id="fraisStat3Sub">Total enregistré</div>
           </div>
-          <div class="stat-card success clickable" onclick="Frais.openRemboursesModal()" title="Voir les déplacements remboursés">
-            <div class="stat-label">Déjà remboursé</div>
+          <div class="stat-card success clickable" onclick="Frais.openRemboursesModal()" title="Voir les éléments validés">
+            <div class="stat-label" id="fraisStat4Label">Déjà remboursé</div>
             <div class="stat-value" id="fraisStatTotal">0,00 €</div>
-            <div class="stat-sub">Cumul historique</div>
+            <div class="stat-sub" id="fraisStat4Sub">Cumul historique</div>
           </div>
         </div>
+
         <div class="card" style="padding:14px;">
-          <input type="text" id="fraisSearch" placeholder="🔍 Rechercher (bénévole, trajet, motif)" oninput="Frais.render()" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:.92rem;">
+          <input type="text" id="fraisSearch" placeholder="🔍 Rechercher (bénévole, trajet, article, motif, demandeur)" oninput="Frais.render()" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:.92rem;">
           <div style="margin-top:10px;">
             <select id="fraisFilterStatut" onchange="Frais.render()" style="padding:9px;border:1px solid var(--border);border-radius:8px;font-size:.88rem;width:100%;">
               <option value="">Tous les statuts</option>
-              <option value="a_rembourser">À rembourser</option>
-              <option value="rembourse">Remboursés</option>
+              <option value="a_rembourser">⏳ Tous en attente (à rembourser ou à créditer)</option>
+              <option value="benevole_attente">👤 Bénévoles uniquement (à rembourser)</option>
+              <option value="asso_attente">🏢 Association uniquement (à créditer)</option>
+              <option value="rembourse">✅ Déjà réglés / validés compta</option>
             </select>
           </div>
           <div style="margin-top:10px;font-size:.82rem;color:var(--text-light);" id="fraisCount">0 déplacement</div>
         </div>
+
         <div id="fraisListContainer"></div>
       </section>`;
   },
@@ -1030,18 +1647,18 @@ const Frais = {
                 <div class="form-group"><label>Bénévole *</label><input type="text" id="fraisBenevole" list="benevolesFraisList" placeholder="Nom du bénévole" required><datalist id="benevolesFraisList"></datalist></div>
               </div>
               <div class="form-group">
-                <label>Propri\u00e9taire du v\u00e9hicule (\u00e0 rembourser)</label>
-                <input type="text" id="fraisVehiculeProprietaire" list="benevolesFraisList" placeholder="Vide = m\u00eame que le b\u00e9n\u00e9vole">
-                <small style="color:var(--text-light);font-size:.72rem;">Vide si le b\u00e9n\u00e9vole est aussi le propri\u00e9taire du v\u00e9hicule.</small>
+                <label>Propriétaire du véhicule (à rembourser)</label>
+                <input type="text" id="fraisVehiculeProprietaire" list="benevolesFraisList" placeholder="Vide = même que le bénévole">
+                <small style="color:var(--text-light);font-size:.72rem;">Vide si le bénévole est aussi le propriétaire du véhicule.</small>
               </div>
 
               <div class="form-group">
                 <label>Interventions de la tournée <small style="color:var(--text-light);font-weight:400;">(Ctrl+clic / Cmd+clic pour plusieurs)</small></label>
                 <select id="fraisInterventions" multiple style="min-height:120px;font-size:0.85rem;" onchange="Frais.syncRepartitionFromSelect()"></select>
                 <div style="display:flex;gap:6px;align-items:center;margin-top:6px;">
-                  <button type="button" class="btn btn-ghost" style="padding:6px 10px;font-size:.8rem;" onclick="Frais._changerPage(-1)">&#9664;</button>
+                  <button type="button" class="btn btn-ghost" style="padding:6px 10px;font-size:.8rem;" onclick="Frais._changerPage(-1)">◀</button>
                   <div id="fraisInterventionsInfo" style="flex:1;text-align:center;font-size:.8rem;color:var(--text-light);"></div>
-                  <button type="button" class="btn btn-ghost" style="padding:6px 10px;font-size:.8rem;" onclick="Frais._changerPage(1)">&#9654;</button>
+                  <button type="button" class="btn btn-ghost" style="padding:6px 10px;font-size:.8rem;" onclick="Frais._changerPage(1)">▶</button>
                 </div>
                 <div id="fraisInterventionDetail" style="margin-top:8px;font-size:.8rem;padding:8px 10px;background:#eff6ff;border-radius:6px;border:1px solid #bfdbfe;color:#1e40af;display:none;"></div>
                 <div style="margin-top:6px;font-size:.72rem;color:var(--text-light);line-height:1.5;background:#f8fafc;padding:6px 8px;border-radius:6px;border:1px solid var(--border);">
@@ -1112,6 +1729,7 @@ const Frais = {
         </div>
       </div>
 
+      <!-- Modale de remboursement déplacement -->
       <div class="modal" id="fraisRembourseModal">
         <div class="modal-content" style="max-width:500px;">
           <div class="modal-header">
@@ -1156,6 +1774,123 @@ const Frais = {
               <div style="display:flex;gap:10px;">
                 <button type="submit" class="btn btn-success" style="flex:1;">💾 Valider et créer la dépense</button>
                 <button type="button" class="btn btn-ghost" onclick="Frais.closeRembourseModal()">Annuler</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modale de validation & remboursement consommable -->
+      <div class="modal" id="fraisConsommableRembourseModal">
+        <div class="modal-content" style="max-width:520px;">
+          <div class="modal-header">
+            <h2 id="fraisConsoRembTitre">✅ Validation Consommable & Comptabilité</h2>
+            <button class="close-btn" onclick="Frais.closeRembourseConsommableModal()">&times;</button>
+          </div>
+          <div class="modal-body">
+            <form onsubmit="Frais.confirmerRembourseConsommable(event)">
+              <input type="hidden" id="fraisConsoRembInterId">
+              <input type="hidden" id="fraisConsoRembConsoId">
+
+              <div style="background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:14px;margin-bottom:16px;">
+                <div style="font-size:.78rem;color:var(--text-light);" id="fraisConsoRembSousTitre">Règlement consommables</div>
+                <div style="font-size:1.15rem;font-weight:800;margin-top:4px;" id="fraisConsoRembBeneficiaire">—</div>
+                <div style="margin-top:6px;font-size:.88rem;color:#1e293b;">
+                  Article : <strong id="fraisConsoRembArticle">—</strong>
+                </div>
+                <div style="margin-top:6px;font-size:1.1rem;color:#166534;font-weight:800;">
+                  Montant : <span id="fraisConsoRembMontant">0,00 €</span>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label>Date de l'opération *</label>
+                <input type="date" id="fraisConsoRembDate" required>
+              </div>
+
+              <div class="form-group">
+                <label>Mode de règlement *</label>
+                <select id="fraisConsoRembMode" required>
+                  <option value="Virement">Virement</option>
+                  <option value="Espèces">Espèces</option>
+                  <option value="CB">CB</option>
+                  <option value="Chèque">Chèque</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label>Notes (optionnel)</label>
+                <textarea id="fraisConsoRembNotes" rows="2" placeholder="Ex : virement bancaire effectué / espèces encaissées"></textarea>
+              </div>
+
+              <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px;margin-bottom:16px;font-size:.82rem;color:#1e40af;">
+                ℹ️ Cette validation crée automatiquement l'écriture dans le grand livre de comptabilité (dépense pour le bénévole ou recette pour le compte de l'asso).
+              </div>
+
+              <div style="display:flex;gap:10px;">
+                <button type="submit" id="fraisConsoRembBtnValider" class="btn btn-success" style="flex:1;">💾 Valider pour la compta</button>
+                <button type="button" class="btn btn-ghost" onclick="Frais.closeRembourseConsommableModal()">Annuler</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modale Fiche Détail Consommable -->
+      <div class="modal" id="fraisConsommableDetailModal">
+        <div class="modal-content" style="max-width:540px;">
+          <div class="modal-header">
+            <h2>Fiche consommable</h2>
+            <button class="close-btn" onclick="Frais.closeConsommableDetail()">&times;</button>
+          </div>
+          <div class="modal-body" id="fraisConsommableDetailBody"></div>
+        </div>
+      </div>
+
+      <!-- Modale Modification Consommable -->
+      <div class="modal" id="fraisConsommableEditModal">
+        <div class="modal-content" style="max-width:520px;">
+          <div class="modal-header">
+            <h2>✏️ Modifier le consommable</h2>
+            <button class="close-btn" onclick="Frais.closeConsommableEditModal()">&times;</button>
+          </div>
+          <div class="modal-body">
+            <form onsubmit="Frais.saveConsommableEdit(event)">
+              <input type="hidden" id="fraisConsoEditInterId">
+              <input type="hidden" id="fraisConsoEditConsoId">
+
+              <div class="form-group">
+                <label>Article / Description *</label>
+                <input type="text" id="fraisConsoEditNom" required placeholder="Ex : 🔩 Visserie et chevilles">
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <div class="form-group">
+                  <label>Montant (€) *</label>
+                  <input type="number" step="0.01" min="0" id="fraisConsoEditMontant" required placeholder="0.00">
+                </div>
+                <div class="form-group">
+                  <label>Fournisseur (opt.)</label>
+                  <input type="text" id="fraisConsoEditFournisseur" placeholder="Ex : Leroy Merlin">
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label>Qui a avancé / Qui règle ? *</label>
+                <select id="fraisConsoEditPayeur" onchange="Frais.togglePayeurEditConsommable(this.value)" required>
+                  <option value="benevole">🤝 Avancé par un bénévole (à rembourser)</option>
+                  <option value="asso">🏢 Fourni par l'association / Réglé par adhérent</option>
+                </select>
+              </div>
+
+              <div class="form-group" id="fraisConsoEditBenevoleContainer">
+                <label>Bénévole concerné *</label>
+                <select id="fraisConsoEditBenevole" style="width:100%;"></select>
+              </div>
+
+              <div style="display:flex;gap:10px;margin-top:16px;">
+                <button type="submit" class="btn btn-success" style="flex:1;">💾 Enregistrer</button>
+                <button type="button" class="btn btn-ghost" onclick="Frais.closeConsommableEditModal()">Annuler</button>
               </div>
             </form>
           </div>

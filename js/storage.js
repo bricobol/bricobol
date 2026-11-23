@@ -38,6 +38,12 @@ const Storage = {
     entries: {
       don_id: 'donId',
       versement_id: 'versementId',
+      benevole_rembourser: 'benevoleRembourser',
+      date_remboursement: 'dateRemboursement',
+      mode_remboursement: 'modeRemboursement',
+      note_remboursement: 'noteRemboursement',
+      intervention_id: 'interventionId',
+      intervention_numero: 'interventionNumero',
       updated_at: 'updatedAt'
     },
     interventions: {
@@ -61,6 +67,7 @@ const Storage = {
       heures_benevoles: 'heuresBenevoles',
       vehicule_proprietaire_id: 'vehiculeProprietaireId',
       vehicule_proprietaire_nom: 'vehiculeProprietaireNom',
+      frais_consommables: 'fraisConsommables',
       updated_at: 'updatedAt'
     },
     deplacements: {

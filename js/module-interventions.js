@@ -87,6 +87,10 @@ const Interventions = {
     });
   },
 
+  getDateForMois(i) {
+    return i.datePrevue || i.dateRealisee || i.dateCreation || '';
+  },
+
   render() {
     const container = document.getElementById('interventionsListContainer');
     if (!container) return;
@@ -102,16 +106,47 @@ const Interventions = {
     if (elTe) elTe.textContent = all.filter(i => i.statut === 'terminee').length;
     if (elTo) elTo.textContent = all.length;
 
-    const cnt = document.getElementById('intCount');
-    if (cnt) cnt.textContent = `${list.length} intervention${list.length > 1 ? 's' : ''}`;
+    // Mise a jour de la barre d'outils (Mois, Tri, Pagination)
+    const barreContainer = document.getElementById('intBarreOutils');
+    if (barreContainer) {
+      barreContainer.innerHTML = Utils.barreListeHTML({
+        vue: 'interventions',
+        list: list,
+        getDate: i => this.getDateForMois(i),
+        onchange: 'Interventions.render()',
+        defautTri: 'recent'
+      });
+    }
 
-    if (list.length === 0) {
+    // Filtrage par mois
+    const listMois = Utils.filtrerParMois(list, 'interventions', i => this.getDateForMois(i));
+
+    const cnt = document.getElementById('intCount');
+    if (cnt) cnt.textContent = `${listMois.length} intervention${listMois.length > 1 ? 's' : ''}`;
+
+    if (listMois.length === 0) {
       container.innerHTML = '<div class="card"><div class="empty-state">Aucune intervention.</div></div>';
       return;
     }
 
-    const triee = Utils.trierListe(list, 'interventions', i => (i.datePrevue || '9999-12-31') + ' ' + (i.heurePrevue || '99:99'), 'recent');
-    container.innerHTML = triee.map(i => this.renderCard(i)).join('');
+    // Tri
+    const triee = Utils.trierListe(listMois, 'interventions', i => (i.datePrevue || '9999-12-31') + ' ' + (i.heurePrevue || '99:99'), 'recent');
+
+    // Pagination
+    const pagin = Utils.paginerListe(triee, 'interventions');
+
+    // Rendu avec titres de mois
+    const contenuCards = Utils.rendreListeAvecMois({
+      pageItems: pagin.pageItems,
+      allFilteredList: listMois,
+      getDate: i => this.getDateForMois(i),
+      renderItem: i => this.renderCard(i),
+      estTriParDate: true
+    });
+
+    const bandeauPagin = Utils.paginationBandeauHTML('interventions', pagin, 'Interventions.render()');
+
+    container.innerHTML = contenuCards + bandeauPagin;
   },
 
   renderCard(i) {
@@ -396,6 +431,32 @@ const Interventions = {
         </div>`;
     }
 
+    let consommablesHTML = '';
+    if (Array.isArray(i.fraisConsommables) && i.fraisConsommables.length > 0) {
+      const totalConso = i.fraisConsommables.reduce((s, c) => s + (parseFloat(c.montant) || 0), 0);
+      consommablesHTML = `
+        <div class="adh-detail-section" style="background:#f0fdf4;border:1px solid #86efac;">
+          <h4 style="color:#166534;">🧰 Consommables & Matériel</h4>
+          ${i.fraisConsommables.map(c => `
+            <div style="font-size:.85rem;margin-bottom:6px;padding:6px 8px;background:#fff;border-radius:6px;border:1px solid #dcfce7;display:flex;justify-content:space-between;align-items:center;">
+              <div>
+                <strong>${Utils.escapeHtml(c.nom || c.typeChoisi || 'Article')}</strong>
+                ${c.fournisseur ? `<small style="color:var(--text-light);"> (${Utils.escapeHtml(c.fournisseur)})</small>` : ''}
+                <div style="font-size:.75rem;color:var(--text-light);">
+                  ${c.payeur === 'asso' ? '🏢 Matériel asso' : '👤 Avancé par ' + Utils.escapeHtml(c.benevoleNom || 'bénévole')}
+                  ${c.comptaPiece ? ` · 💰 Compta : <strong>${Utils.escapeHtml(c.comptaPiece)}</strong>` : (c.rembourse ? ' · ✓ Réglé' : ' · ⏳ En attente de validation dans Frais')}
+                </div>
+              </div>
+              <strong style="color:#166534;font-size:.95rem;">${(c.montant || 0).toFixed(2)} €</strong>
+            </div>
+          `).join('')}
+          <div style="margin-top:8px;padding-top:6px;border-top:1px solid #86efac;display:flex;justify-content:space-between;font-size:.88rem;">
+            <span>Total consommables :</span>
+            <strong style="color:#166534;">${totalConso.toFixed(2)} €</strong>
+          </div>
+        </div>`;
+    }
+
     const boutonDon = `<button class="btn" style="background:var(--purple);" onclick="Interventions.saisirDon(${i.id})">🎁 Don reçu</button>`;
 
     const datePrevueAffiche = i.datePrevue
@@ -417,6 +478,7 @@ const Interventions = {
         </div>
       </div>
       ${fraisHTML}
+      ${consommablesHTML}
       ${donsHTML}
       <div class="adh-detail-section"><h4>Service</h4><p><strong>${Utils.escapeHtml(i.type)}</strong></p></div>
       <div class="adh-detail-section"><h4>Demandeur</h4><p>👤 ${Utils.escapeHtml(i.demandeur)} <button class="btn" style="padding:2px 8px;font-size:.75rem;background:var(--info);margin-left:6px;" onclick="Interventions.messageContact('${Utils.escapeHtml(i.demandeur)}', Interventions._interventionCourante)" title="Envoyer un message">✉️</button></p></div>
@@ -498,7 +560,7 @@ const Interventions = {
     document.getElementById('intStatutModal').classList.remove('active');
   },
 
-  saisirDon(interventionId) {
+  saisirDon(interventionId, montant = 0) {
     const i = this.getAll().find(x => x.id === interventionId);
     if (!i) return;
     if (!i.adherentId && i.demandeur) {
@@ -520,7 +582,7 @@ const Interventions = {
       Router.mountIfNeeded("dons", Router.registry["dons"]);
     }
     this.closeDetail();
-    Dons.openForm(null, { adherentId: i.adherentId, interventionNumero: i.numero });
+    Dons.openForm(null, { adherentId: i.adherentId, interventionNumero: i.numero, montant: montant || 0 });
   },
   messageContact(nom, intervention) {
     if (!nom) { alert('Aucun nom à rechercher.'); return; }
@@ -631,9 +693,9 @@ const Interventions = {
           </div>
         </div>
         <div class="card" style="padding:14px;">
-          <input type="text" id="intSearch" placeholder="🔍 Rechercher" oninput="Interventions.render()" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:.92rem;">
+          <input type="text" id="intSearch" placeholder="🔍 Rechercher" oninput="Utils.setPage('interventions', 1); Interventions.render()" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:.92rem;">
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;">
-            <select id="intFilterType" onchange="Interventions.render()" style="padding:9px;border:1px solid var(--border);border-radius:8px;font-size:.88rem;">
+            <select id="intFilterType" onchange="Utils.setPage('interventions', 1); Interventions.render()" style="padding:9px;border:1px solid var(--border);border-radius:8px;font-size:.88rem;">
               <option value="">Tous types</option>
               <option value="🛠️ Petit Bricolage">🛠️ Petit Bricolage</option>
               <option value="🌿 Entretien des accès">🌿 Entretien des accès</option>
@@ -643,7 +705,7 @@ const Interventions = {
               <option value="🍎 Cueillette solidaire">🍎 Cueillette solidaire</option>
               <option value="Autre">Autre</option>
             </select>
-            <select id="intFilterStatut" onchange="Interventions.render()" style="padding:9px;border:1px solid var(--border);border-radius:8px;font-size:.88rem;">
+            <select id="intFilterStatut" onchange="Utils.setPage('interventions', 1); Interventions.render()" style="padding:9px;border:1px solid var(--border);border-radius:8px;font-size:.88rem;">
               <option value="">Tous statuts</option>
               <option value="demande">Demandes</option>
               <option value="planifiee">Planifiées</option>
@@ -654,7 +716,10 @@ const Interventions = {
               <option value="sans_frais">🚗 Frais à créer</option>
             </select>
           </div>
-          <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><span style="font-size:.82rem;color:var(--text-light);" id="intCount">0 intervention</span>${Utils.triSelectHTML('interventions', 'Interventions.render()', 'recent')}</div>
+          <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:.82rem;color:var(--text-light);" id="intCount">0 intervention</span>
+            <div id="intBarreOutils"></div>
+          </div>
         </div>
         <div id="interventionsListContainer"></div>
       </section>`;

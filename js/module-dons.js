@@ -298,7 +298,9 @@ const Dons = {
     } else {
       document.getElementById('donExercice').value = new Date().getFullYear();
       // Pré-remplissage depuis une intervention
-      if (options.interventionId) {
+      if (options.interventionNumero) {
+        document.getElementById('donIntervention').value = options.interventionNumero;
+      } else if (options.interventionId) {
         document.getElementById('donIntervention').value = options.interventionNumero || '';
       }
       if (options.adherentId) {
@@ -306,7 +308,8 @@ const Dons = {
       }
       const campagnes = this.getCampagnes();
       if (campagnes.length > 0) document.getElementById('donCampagne').value = campagnes[0];
-      this.versementsTemp = [{ id: Date.now(), date: Utils.todayISO(), montant: 0, mode: 'Espèces', notes: '' }];
+      const montantInit = parseFloat(options.montant) || 0;
+      this.versementsTemp = [{ id: Date.now(), date: Utils.todayISO(), montant: montantInit, mode: 'Espèces', notes: '' }];
     }
     this.renderVersements();
     document.getElementById('donFormModal').classList.add('active');
@@ -486,6 +489,159 @@ const Dons = {
     if (typeof Adherents !== 'undefined') Adherents.render();
     BricoBol.updateStorageInfo();
     alert('✅ Don enregistré.');
+  },
+
+  // ---------- Enregistrement automatique de don (depuis mission) ----------
+  enregistrerDonAutomatique(options) {
+    const { interventionId, interventionNumero, demandeur, montant, date, mode } = options || {};
+    const montantNum = parseFloat(montant) || 0;
+    if (montantNum <= 0) return null;
+
+    const dateDon = date || Utils.todayISO();
+    const modePaie = mode || 'Espèces';
+    const annee = new Date(dateDon).getFullYear();
+
+    // 1) Trouver le contact adhérent
+    const contacts = Storage.getAdherents();
+    let contact = null;
+
+    if (interventionId) {
+      const inter = (typeof Interventions !== 'undefined')
+        ? Interventions.getAll().find(x => String(x.id) === String(interventionId))
+        : null;
+      if (inter && inter.adherentId) {
+        contact = contacts.find(a => String(a.id) === String(inter.adherentId));
+      }
+    }
+
+    if (!contact && demandeur) {
+      const nomCherche = demandeur.toLowerCase().trim();
+      contact = contacts.find(a => {
+        const complet = `${a.prenom || ''} ${a.nom || ''}`.toLowerCase().trim();
+        const inverse = `${a.nom || ''} ${a.prenom || ''}`.toLowerCase().trim();
+        return complet === nomCherche || inverse === nomCherche;
+      });
+      if (!contact) {
+        const mots = nomCherche.split(/\s+/).filter(m => m.length > 1);
+        if (mots.length >= 2) {
+          contact = contacts.find(a => {
+            const prenom = (a.prenom || '').toLowerCase();
+            const nom = (a.nom || '').toLowerCase();
+            return mots.every(m => prenom.includes(m) || nom.includes(m));
+          });
+        }
+      }
+    }
+
+    const prenom = contact ? (contact.prenom || '') : '';
+    const nom = contact ? (contact.nom || '') : (demandeur || 'Adhérent');
+    const adherentId = contact ? contact.id : null;
+
+    // 2) Chercher si un dossier Don existe déjà pour ce contact et cette année
+    const listDons = this.getAll();
+    let donExistant = null;
+    if (adherentId) {
+      donExistant = listDons.find(d => String(d.adherentId) === String(adherentId) && d.exercice === annee);
+    }
+    if (!donExistant && (prenom || nom)) {
+      donExistant = listDons.find(d => 
+        (d.nom || '').toLowerCase().trim() === nom.toLowerCase().trim() &&
+        (d.prenom || '').toLowerCase().trim() === prenom.toLowerCase().trim() &&
+        d.exercice === annee
+      );
+    }
+
+    const versementId = Date.now() + Math.random();
+    const nouveauVersement = {
+      id: versementId,
+      date: dateDon,
+      montant: montantNum,
+      mode: modePaie,
+      notes: `Don reçu lors de l'intervention ${interventionNumero || ''}`.trim()
+    };
+
+    // 3) Créer l'écriture comptable de recette immédiatement
+    const comptaList = (typeof Compta !== 'undefined') ? Compta.getAll() : Storage.getEntries();
+    const comptaId = Date.now() + Math.random();
+    const pieceCount = comptaList.filter(e => e.type === 'recette').length + 1;
+    const pieceNum = 'REC-' + String(pieceCount).padStart(3, '0');
+
+    const entry = {
+      id: comptaId,
+      type: 'recette',
+      date: dateDon,
+      piece: pieceNum,
+      yapla: (donExistant && donExistant.numeroDonateur) ? donExistant.numeroDonateur : '-',
+      tiers: `${prenom} ${nom}`.trim(),
+      intervention: interventionNumero || 'Aucune / Autre',
+      paiement: modePaie,
+      items: [{
+        name: `🎁 Don de soutien${interventionNumero ? ' — ' + interventionNumero : ''}`,
+        amount: montantNum,
+        category: 'don'
+      }],
+      total: montantNum,
+      source: 'don',
+      versementId: versementId
+    };
+    comptaList.push(entry);
+    if (typeof Compta !== 'undefined') Compta.saveAll(comptaList);
+    else Storage.saveEntries(comptaList);
+
+    // 4) Mettre à jour ou créer la fiche Don
+    if (donExistant) {
+      donExistant.versements = donExistant.versements || [];
+      donExistant.versements.push(nouveauVersement);
+      if (interventionNumero) donExistant.interventionNumero = interventionNumero;
+      donExistant.comptaIds = donExistant.comptaIds || [];
+      donExistant.comptaIds.push(comptaId);
+      donExistant.recetteGeneree = true;
+      this.recalculerTotaux(donExistant);
+    } else {
+      const n = Storage.getCounter();
+      Storage.saveCounter(n + 1);
+      const numDon = 'DON-' + String(n).padStart(3, '0');
+
+      const nouveauDon = {
+        id: Date.now() + Math.random(),
+        numeroDonateur: numDon,
+        adherentId: adherentId,
+        prenom: prenom,
+        nom: nom,
+        email: contact ? (contact.email || '') : '',
+        tel: contact ? (contact.tel || '') : '',
+        adresse: contact ? (contact.adresse || '') : '',
+        cp: contact ? (contact.cp || '') : '',
+        ville: contact ? (contact.ville || '') : '',
+        pays: 'France',
+        exercice: annee,
+        campagne: 'Campagne annuelle',
+        interventionId: interventionId || null,
+        interventionNumero: interventionNumero || null,
+        notes: `Don créé automatiquement suite à l'intervention ${interventionNumero || ''}`.trim(),
+        recuDemande: false,
+        recuNumero: null,
+        recuGenere: false,
+        recetteGeneree: true,
+        comptaIds: [comptaId],
+        versements: [nouveauVersement],
+        source: 'intervention',
+        statut: 'Actif'
+      };
+      this.recalculerTotaux(nouveauDon);
+      listDons.push(nouveauDon);
+    }
+
+    this.saveAll(listDons);
+
+    // 5) Rafraîchir les modules concernés
+    this.render();
+    if (typeof Compta !== 'undefined') Compta.render();
+    if (typeof Interventions !== 'undefined') Interventions.render();
+    if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
+    BricoBol.updateStorageInfo();
+
+    return { montant: montantNum, pieceNum };
   },
 
   genererRecettesCompta() {
