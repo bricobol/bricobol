@@ -81,6 +81,48 @@ const Parametres = {
       ]
     },
     {
+      id: 'outillage_conso',
+      icon: '\uD83E\uDE9A',
+      label: 'Outillage \u00E0 usage unique',
+      items: [
+        { id: 'disque_meuleuse', label: 'Disque de meuleuse / \u00E0 tron\u00E7onner', prix: 0 },
+        { id: 'lame_scie', label: 'Lame de scie / cutter', prix: 0 },
+        { id: 'foret', label: 'Foret / embout de vissage', prix: 0 },
+        { id: 'gants', label: 'Gants jetables / chiffons', prix: 0 }
+      ]
+    },
+    {
+      id: 'electromenager_conso',
+      icon: '\uD83D\uDD27',
+      label: 'Pi\u00E8ces \u00E9lectrom\u00E9nager',
+      items: [
+        { id: 'courroie', label: 'Courroie', prix: 0 },
+        { id: 'filtre', label: 'Filtre / pompe de vidange', prix: 0 },
+        { id: 'resistance', label: 'R\u00E9sistance / thermostat', prix: 0 },
+        { id: 'joint_porte', label: 'Joint de porte', prix: 0 }
+      ]
+    },
+    {
+      id: 'jardin',
+      icon: '\uD83C\uDF3F',
+      label: 'Jardin & Ext\u00E9rieur',
+      items: [
+        { id: 'fil_debroussailleuse', label: 'Fil de d\u00E9broussailleuse', prix: 0 },
+        { id: 'huile_chaine', label: 'Huile de cha\u00EEne', prix: 0 },
+        { id: 'sacs_verts', label: 'Sacs de d\u00E9chets verts', prix: 0 },
+        { id: 'ficelle', label: 'Ficelle / tuteur / b\u00E2che', prix: 0 }
+      ]
+    },
+    {
+      id: 'carburant',
+      icon: '\u26FD',
+      label: 'Carburant & Produits d\u2019entretien',
+      items: [
+        { id: 'carburant_mel', label: 'Carburant / m\u00E9lange 2 temps', prix: 0 },
+        { id: 'produit_entretien', label: 'Produit d\u2019entretien / nettoyant', prix: 0 }
+      ]
+    },
+    {
       id: 'divers_conso',
       icon: '📦',
       label: 'Fournitures diverses',
@@ -227,6 +269,7 @@ const Parametres = {
       exerciceCourant: p.exerciceCourant || new Date().getFullYear(),
       campagnes: p.campagnes || ['Campagne annuelle'],
       consommables: this._normaliserConsommables(p.consommables),
+      forfaitFournitures: Object.assign({ actif: true, label: 'Petites fournitures (quincaillerie)', montant: 2, boutons: [1, 2, 5] }, p.forfaitFournitures || {}),
       engagements: p.engagements || JSON.parse(JSON.stringify(this.ENGAGEMENTS_DEFAUT)),
       competences: p.competences || JSON.parse(JSON.stringify(this.COMPETENCES_DEFAUT)),
       messageBienvenue: p.messageBienvenue || this.MESSAGE_BIENVENUE_DEFAUT,
@@ -422,6 +465,7 @@ const Parametres = {
 
   // ---------- Consommables (Catégories & Sous-catégories) ----------
   renderConsommables() {
+    this.renderForfait();
     const c = document.getElementById('paramConsommablesList');
     if (!c) return;
     const p = this.getParam();
@@ -445,6 +489,7 @@ const Parametres = {
               <span style="flex:1;text-align:right;font-weight:700;color:${it.prix > 0 ? 'var(--accent)' : 'var(--text-light)'};font-size:.82rem;white-space:nowrap;">
                 ${it.prix > 0 ? (it.prix || 0).toFixed(2) + ' €' : '<span style="font-weight:400;color:var(--text-light);">Montant libre</span>'}
               </span>
+              <span style="font-size:.7rem;background:#eff6ff;color:#1e40af;padding:2px 6px;border-radius:6px;white-space:nowrap;">${Parametres.REFAC_LIBELLES[it.refac || (it.prix > 0 ? 'reference' : 'libre')] || ''}</span>
               <div style="display:flex;gap:4px;">
                 <button type="button" onclick="Parametres.editerConsommableItem(${i}, ${j})" style="background:transparent;border:none;cursor:pointer;font-size:.85rem;padding:2px 4px;" title="Modifier l'article">✏️</button>
                 <button type="button" onclick="Parametres.supprimerConsommableItem(${i}, ${j})" style="background:transparent;border:none;cursor:pointer;font-size:.85rem;padding:2px 4px;" title="Supprimer cet article">🗑️</button>
@@ -514,7 +559,8 @@ const Parametres = {
     p.consommables[catIdx].items.push({
       id: 'item_' + Date.now(),
       label: nom.trim(),
-      prix: prix
+      prix: prix,
+      refac: this._demanderRefac(prix > 0 ? 'reference' : 'libre')
     });
     this.saveParam(p);
     this.renderConsommables();
@@ -531,6 +577,7 @@ const Parametres = {
 
     it.label = l.trim() || it.label;
     it.prix = Math.max(0, parseFloat(prixStr) || 0);
+    it.refac = this._demanderRefac(it.refac || (it.prix > 0 ? 'reference' : 'libre'));
     this.saveParam(p);
     this.renderConsommables();
   },
@@ -554,6 +601,46 @@ const Parametres = {
   },
 
   // Rétrocompatibilité anciens appels
+  REFAC_LIBELLES: { reference: 'Prix de r\u00E9f\u00E9rence', libre: 'Montant libre', non: 'Non refactur\u00E9' },
+
+  _demanderRefac(courant) {
+    const nums = { reference: '1', libre: '2', non: '3' };
+    const rep = prompt('Refacturation \u00E0 l\u2019adh\u00E9rent :\n1 = prix de r\u00E9f\u00E9rence (calcul automatique)\n2 = montant libre (saisi \u00E0 chaque intervention)\n3 = non refactur\u00E9 (offert)', nums[courant] || '2');
+    if (rep === '1') return 'reference';
+    if (rep === '2') return 'libre';
+    if (rep === '3') return 'non';
+    return courant || 'libre';
+  },
+
+  renderForfait() {
+    const f = this.getParam().forfaitFournitures;
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    const chk = document.getElementById('paramForfaitActif');
+    if (chk) chk.checked = f.actif !== false;
+    set('paramForfaitLabel', f.label);
+    set('paramForfaitMontant', f.montant);
+    set('paramForfaitBoutons', (f.boutons || []).join(' '));
+  },
+
+  majForfait() {
+    const elLabel = document.getElementById('paramForfaitLabel');
+    const elMontant = document.getElementById('paramForfaitMontant');
+    const elBoutons = document.getElementById('paramForfaitBoutons');
+    if (!elLabel || !elMontant || !elBoutons) return;
+    const p = this.getParam();
+    const chk = document.getElementById('paramForfaitActif');
+    const boutons = String(elBoutons.value || '').split(/[;\s]+/)
+      .map(x => parseFloat(String(x).replace(',', '.')))
+      .filter(x => !isNaN(x) && x >= 0);
+    p.forfaitFournitures = {
+      actif: chk ? chk.checked : true,
+      label: (elLabel.value || '').trim() || 'Petites fournitures (quincaillerie)',
+      montant: Math.max(0, parseFloat(elMontant.value) || 0),
+      boutons: boutons.length > 0 ? boutons : [1, 2, 5]
+    };
+    this.saveParam(p);
+  },
+
   ajouterConsommable() { this.ajouterConsommableCat(); },
   editerConsommable(idx) { this.editerConsommableCat(idx); },
   supprimerConsommable(idx) { this.supprimerConsommableCat(idx); },
@@ -1254,6 +1341,17 @@ _renderVehiculeDefaut(filtre) {
               <p style="font-size:.82rem;color:var(--text-light);margin-bottom:12px;">
                 Catégories et articles proposés lors de la validation des interventions avec prix indicatif par défaut (0 = montant libre à saisir).
               </p>
+              <div style="border:1px solid #bfdbfe;background:#eff6ff;border-radius:10px;padding:12px;margin-bottom:14px;">
+                <div style="font-weight:700;color:#1e40af;margin-bottom:4px;">\uD83D\uDCE6 Forfait \u00AB petites fournitures \u00BB</div>
+                <p style="font-size:.78rem;color:var(--text-light);margin-bottom:10px;">Une seule ligne pour les vis, chevilles, clous\u2026 Des boutons rapides proposent les montants ci-dessous lors de la validation d\u2019une intervention.</p>
+                <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;cursor:pointer;"><input type="checkbox" id="paramForfaitActif" onchange="Parametres.majForfait()" style="width:auto;"><span>Proposer le forfait</span></label>
+                <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:8px;">
+                  <div class="form-group" style="margin:0;"><label style="font-size:.78rem;">Libell\u00E9</label><input type="text" id="paramForfaitLabel" onchange="Parametres.majForfait()"></div>
+                  <div class="form-group" style="margin:0;"><label style="font-size:.78rem;">Montant par d\u00E9faut (\u20AC)</label><input type="number" step="0.01" min="0" id="paramForfaitMontant" onchange="Parametres.majForfait()"></div>
+                </div>
+                <div class="form-group" style="margin:0;"><label style="font-size:.78rem;">Boutons rapides (montants s\u00E9par\u00E9s par des espaces)</label><input type="text" id="paramForfaitBoutons" placeholder="1 2 5" onchange="Parametres.majForfait()"></div>
+              </div>
+
               <div id="paramConsommablesList"></div>
             </div>
 
