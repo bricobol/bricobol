@@ -274,57 +274,115 @@ const Missions = {
   _consommablesTemp: [],
   _benevoleDefautFait: '',
 
-  _renderConsommablesFait() {
-    const container = document.getElementById('missionsFaitConsommablesList');
-    if (!container) return;
-    const items = this._consommablesTemp || [];
-    if (items.length === 0) {
-      container.innerHTML = '<div style="font-size:.8rem;color:var(--text-light);font-style:italic;padding:4px 0;">Aucun consommable pour cette mission.</div>';
-      this._majTotalConsommables();
-      return;
+  _normaliserLigneConso(c) {
+    const r = Object.assign({}, c);
+    const q = parseFloat(r.quantite);
+    r.quantite = (q > 0) ? q : 1;
+    r.prixUnit = parseFloat(r.prixUnit) || 0;
+    r.montant = Math.round((parseFloat(r.montant) || 0) * 100) / 100;
+    if (!r.source) r.source = (r.payeur === 'asso') ? 'stock' : 'benevole';
+    if (!r.refacMode) r.refacMode = (r.payeur === 'asso') ? 'reference' : 'non';
+    if (r.source === 'beneficiaire') { r.montant = 0; r.refacMode = 'non'; }
+    if (r.refacMode === 'reference') r.refacMontant = r.montant;
+    else if (r.refacMode === 'non') r.refacMontant = 0;
+    else r.refacMontant = Math.round((parseFloat(r.refacMontant) || 0) * 100) / 100;
+    r.payeur = (r.source === 'benevole') ? 'benevole' : 'asso';
+    return r;
+  },
+
+  _barreForfaitHTML() {
+    const p = (typeof Parametres !== 'undefined' && Parametres.getParam) ? Parametres.getParam() : null;
+    const f = p && p.forfaitFournitures;
+    if (!f || f.actif === false) return '';
+    let h = '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;padding:6px 8px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;">';
+    h += '<span style="font-size:.78rem;color:#1e40af;font-weight:700;">\uD83D\uDCE6 ' + Utils.escapeHtml(f.label || 'Petites fournitures') + ' :</span>';
+    (f.boutons || [1, 2, 5]).forEach(m => {
+      h += '<button type="button" onclick="Missions.ajouterForfait(' + m + ')" style="padding:3px 10px;font-size:.78rem;border:1px solid #93c5fd;background:#fff;color:#1d4ed8;border-radius:12px;cursor:pointer;font-weight:700;">' + String(m).replace('.', ',') + ' \u20AC</button>';
+    });
+    h += '</div>';
+    return h;
+  },
+
+  _ligneConsommableHTML(c, idx, categories) {
+    const esc = (s) => Utils.escapeHtml(String(s === undefined || s === null ? '' : s));
+    const cell = 'padding:6px;font-size:.82rem;border:1px solid var(--border);border-radius:6px;background:#fff;';
+    const LIBRE = '\u270F\uFE0F Montant libre / Autre article';
+    let opts = '<option value="">-- Choisir un article ou montant libre --</option>';
+    categories.forEach(cat => {
+      opts += '<optgroup label="' + esc((cat.icon ? cat.icon + ' ' : '') + cat.label) + '">';
+      (cat.items || []).forEach(it => {
+        const val = cat.label + ' > ' + it.label;
+        const prixStr = (it.prix && it.prix > 0) ? ' (' + Number(it.prix).toFixed(2) + ' \u20AC)' : '';
+        const sel = (c.typeChoisi === val || (c.categorie === cat.label && c.nom === it.label)) ? ' selected' : '';
+        opts += '<option value="' + esc(val) + '"' + sel + '>' + esc(it.label + prixStr) + '</option>';
+      });
+      opts += '</optgroup>';
+    });
+    opts += '<option value="' + LIBRE + '"' + (c.typeChoisi === LIBRE ? ' selected' : '') + '>' + LIBRE + '</option>';
+
+    const mkSelect = (champ, valeurs, courant) => {
+      let s = '<select onchange="Missions.majLigneConsommable(' + idx + ', \'' + champ + '\', this.value)" style="' + cell + 'width:100%;">';
+      valeurs.forEach(v => { s += '<option value="' + v[0] + '"' + (courant === v[0] ? ' selected' : '') + '>' + v[1] + '</option>'; });
+      return s + '</select>';
+    };
+    const sources = [
+      ['stock', '\uD83D\uDCE6 Stock de l\u2019association'],
+      ['achat_asso', '\uD83C\uDFE2 Achat de l\u2019association'],
+      ['benevole', '\uD83E\uDD1D Avanc\u00E9 par un b\u00E9n\u00E9vole (\u00E0 rembourser)']
+    ];
+    const modes = [
+      ['reference', 'Refacturer : prix de r\u00E9f\u00E9rence'],
+      ['libre', 'Refacturer : montant libre'],
+      ['non', 'Non refactur\u00E9']
+    ];
+
+    let h = '<div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:8px;box-shadow:0 1px 3px rgba(0,0,0,0.03);">';
+    h += '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">';
+    h += '<select onchange="Missions.choisirTypeConsommable(' + idx + ', this.value)" style="flex:1;' + cell + '">' + opts + '</select>';
+    h += '<button type="button" onclick="Missions.supprimerLigneConsommable(' + idx + ')" title="Supprimer" style="background:none;border:none;color:#dc2626;font-size:1.1rem;cursor:pointer;padding:0 4px;">\u2715</button>';
+    h += '</div>';
+    h += '<div style="display:grid;grid-template-columns:2fr 0.7fr 1fr;gap:6px;margin-bottom:6px;">';
+    h += '<input type="text" placeholder="Article / Description" value="' + esc(c.nom) + '" oninput="Missions.majLigneConsommable(' + idx + ', \'nom\', this.value)" style="' + cell + '">';
+    h += '<input type="number" step="1" min="1" title="Quantit\u00E9" value="' + esc(c.quantite) + '" onchange="Missions.majLigneConsommable(' + idx + ', \'quantite\', this.value)" style="' + cell + '">';
+    h += '<input type="number" step="0.01" min="0" placeholder="Montant \u20AC" value="' + esc(c.montant) + '" onchange="Missions.majLigneConsommable(' + idx + ', \'montant\', this.value)" style="' + cell + 'font-weight:700;color:#2563eb;"' + (c.source === 'beneficiaire' ? ' disabled' : '') + '>';
+    h += '</div>';
+    h += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">';
+    h += '<input type="text" placeholder="Fournisseur (facultatif)" value="' + esc(c.fournisseur) + '" oninput="Missions.majLigneConsommable(' + idx + ', \'fournisseur\', this.value)" style="' + cell + '">';
+    h += mkSelect('source', sources, c.source);
+    h += '</div>';
+    if (c.source !== 'beneficiaire') {
+      h += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">';
+      h += mkSelect('refacMode', modes, c.refacMode);
+      h += '<input type="number" step="0.01" min="0" placeholder="\u00C0 refacturer \u20AC" value="' + esc(c.refacMontant) + '" onchange="Missions.majLigneConsommable(' + idx + ', \'refacMontant\', this.value)" style="' + cell + '"' + (c.refacMode === 'libre' ? '' : ' disabled') + '>';
+      h += '</div>';
     }
+    h += '</div>';
+    return h;
+  },
+
+  _renderConsommablesFait() {
+    const ctx = this._consCtx || 'Fait';
+    const container = document.getElementById('missions' + ctx + 'ConsommablesList');
+    if (!container) return;
+    this._consommablesTemp = (this._consommablesTemp || []).map(c => this._normaliserLigneConso(c));
     const categories = this.getListeConsommables();
-    container.innerHTML = items.map((c, idx) => `
-      <div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:8px;box-shadow:0 1px 3px rgba(0,0,0,0.03);">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
-          <select onchange="Missions.choisirTypeConsommable(${idx}, this.value)" style="flex:1;padding:6px;font-size:.82rem;border:1px solid var(--border);border-radius:6px;background:#fff;">
-            <option value="">-- Choisir un article ou montant libre --</option>
-            ${categories.map(cat => `
-              <optgroup label="${Utils.escapeHtml((cat.icon ? cat.icon + ' ' : '') + cat.label)}">
-                ${(cat.items || []).map(it => {
-                  const prixStr = (it.prix && it.prix > 0) ? ` (${it.prix.toFixed(2)} €)` : '';
-                  const optVal = `${cat.label} > ${it.label}`;
-                  const isSel = (c.typeChoisi === optVal) || (c.categorie === cat.label && c.nom === it.label) || (c.typeChoisi === it.label);
-                  return `<option value="${Utils.escapeHtml(optVal)}"${isSel ? ' selected' : ''}>${Utils.escapeHtml(it.label + prixStr)}</option>`;
-                }).join('')}
-              </optgroup>
-            `).join('')}
-            <option value="✏️ Montant libre / Autre article"${c.typeChoisi === '✏️ Montant libre / Autre article' ? ' selected' : ''}>✏️ Montant libre / Autre article</option>
-          </select>
-          <button type="button" onclick="Missions.supprimerLigneConsommable(${idx})" title="Supprimer" style="background:none;border:none;color:#dc2626;font-size:1.1rem;cursor:pointer;padding:0 4px;">✕</button>
-        </div>
-        <div style="display:grid;grid-template-columns:2fr 1fr;gap:6px;margin-bottom:6px;">
-          <input type="text" placeholder="Article / Description" value="${Utils.escapeHtml(c.nom || '')}" oninput="Missions.majLigneConsommable(${idx}, 'nom', this.value)" style="padding:6px;font-size:.82rem;border:1px solid var(--border);border-radius:6px;">
-          <input type="number" step="0.01" min="0" placeholder="Montant €" value="${(c.montant !== undefined && c.montant !== null) ? c.montant : ''}" oninput="Missions.majLigneConsommable(${idx}, 'montant', this.value)" style="padding:6px;font-size:.82rem;border:1px solid var(--border);border-radius:6px;font-weight:700;color:#2563eb;">
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-          <input type="text" placeholder="Fournisseur (opt.)" value="${Utils.escapeHtml(c.fournisseur || '')}" oninput="Missions.majLigneConsommable(${idx}, 'fournisseur', this.value)" style="padding:6px;font-size:.78rem;border:1px solid var(--border);border-radius:6px;">
-          <select onchange="Missions.majLigneConsommable(${idx}, 'payeur', this.value)" style="padding:6px;font-size:.78rem;border:1px solid var(--border);border-radius:6px;background:#fff;">
-            <option value="benevole"${c.payeur === 'benevole' ? ' selected' : ''}>🤝 Avancé par bénévole (à rembourser)</option>
-            <option value="asso"${c.payeur === 'asso' ? ' selected' : ''}>🏢 Fourni par l'asso (à créditer)</option>
-          </select>
-        </div>
-      </div>
-    `).join('');
+    let html = this._barreForfaitHTML();
+    if (this._consommablesTemp.length === 0) {
+      html += '<div style="font-size:.8rem;color:var(--text-light);font-style:italic;padding:4px 0;">Aucun consommable pour cette mission.</div>';
+    }
+    this._consommablesTemp.forEach((c, idx) => { html += this._ligneConsommableHTML(c, idx, categories); });
+    container.innerHTML = html;
     this._majTotalConsommables();
   },
 
   _majTotalConsommables() {
+    const ctx = this._consCtx || 'Fait';
     const list = this._consommablesTemp || [];
-    const total = list.reduce((s, c) => s + (parseFloat(c.montant) || 0), 0);
-    const div = document.getElementById('missionsFaitConsommablesTotalDiv');
-    const el = document.getElementById('missionsFaitConsommablesTotal');
-    if (el) el.textContent = total.toFixed(2).replace('.', ',') + ' €';
+    const cout = list.reduce((s, c) => s + (parseFloat(c.montant) || 0), 0);
+    const refac = list.reduce((s, c) => s + (parseFloat(c.refacMontant) || 0), 0);
+    const div = document.getElementById('missions' + ctx + 'ConsommablesTotalDiv');
+    const el = document.getElementById('missions' + ctx + 'ConsommablesTotal');
+    if (el) el.textContent = 'Co\u00FBt ' + cout.toFixed(2).replace('.', ',') + ' \u20AC \u00B7 \u00E0 refacturer ' + refac.toFixed(2).replace('.', ',') + ' \u20AC';
     if (div) div.style.display = list.length > 0 ? 'flex' : 'none';
   },
 
@@ -335,9 +393,39 @@ const Missions = {
       typeChoisi: type,
       categorie: '',
       nom: '',
+      quantite: 1,
+      prixUnit: 0,
       montant: 0,
       fournisseur: '',
-      payeur: 'benevole',
+      source: 'stock',
+      refacMode: 'libre',
+      refacMontant: 0,
+      benevoleNom: this._benevoleDefautFait || '',
+      rembourse: false,
+      dateRemboursement: '',
+      modeRemboursement: '',
+      comptaPiece: ''
+    });
+    this._renderConsommablesFait();
+  },
+
+  ajouterForfait(montant) {
+    if (!Array.isArray(this._consommablesTemp)) this._consommablesTemp = [];
+    const p = (typeof Parametres !== 'undefined' && Parametres.getParam) ? Parametres.getParam() : null;
+    const f = (p && p.forfaitFournitures) ? p.forfaitFournitures : {};
+    const m = Math.round((parseFloat(montant) || 0) * 100) / 100;
+    this._consommablesTemp.push({
+      id: Date.now() + Math.random(),
+      typeChoisi: '',
+      categorie: 'Forfait',
+      nom: f.label || 'Petites fournitures (quincaillerie)',
+      quantite: 1,
+      prixUnit: 0,
+      montant: m,
+      fournisseur: '',
+      source: 'stock',
+      refacMode: 'reference',
+      refacMontant: m,
       benevoleNom: this._benevoleDefautFait || '',
       rembourse: false,
       dateRemboursement: '',
@@ -348,44 +436,64 @@ const Missions = {
   },
 
   choisirTypeConsommable(index, val) {
-    if (!this._consommablesTemp || !this._consommablesTemp[index]) return;
-    this._consommablesTemp[index].typeChoisi = val;
-    const categories = this.getListeConsommables();
-
+    const c = this._consommablesTemp && this._consommablesTemp[index];
+    if (!c) return;
+    c.typeChoisi = val;
     if (val && val.includes(' > ')) {
       const parts = val.split(' > ');
       const catNom = parts[0].trim();
       const articleNom = parts.slice(1).join(' > ').trim();
-      this._consommablesTemp[index].categorie = catNom;
-      this._consommablesTemp[index].nom = articleNom;
-
-      // Chercher le prix indicatif dans la catégorie
-      const catObj = categories.find(c => c.label === catNom);
-      if (catObj && Array.isArray(catObj.items)) {
-        const itemObj = catObj.items.find(it => it.label === articleNom);
-        if (itemObj && itemObj.prix > 0) {
-          this._consommablesTemp[index].montant = itemObj.prix;
-        }
+      c.categorie = catNom;
+      c.nom = articleNom;
+      const catObj = this.getListeConsommables().find(x => x.label === catNom);
+      const itemObj = (catObj && Array.isArray(catObj.items)) ? catObj.items.find(it => it.label === articleNom) : null;
+      if (itemObj) {
+        c.prixUnit = parseFloat(itemObj.prix) || 0;
+        if (c.prixUnit > 0) c.montant = Math.round(c.prixUnit * (parseFloat(c.quantite) || 1) * 100) / 100;
+        c.refacMode = itemObj.refac || (c.prixUnit > 0 ? 'reference' : 'libre');
       }
     } else if (val && (val.includes('Autre') || val.includes('libre'))) {
-      this._consommablesTemp[index].categorie = 'Autre';
-      if (!this._consommablesTemp[index].nom) {
-        this._consommablesTemp[index].nom = '';
-      }
+      c.categorie = 'Autre';
+      c.prixUnit = 0;
     } else if (val) {
-      this._consommablesTemp[index].nom = val;
+      c.nom = val;
     }
+    this._consommablesTemp[index] = this._normaliserLigneConso(c);
     this._renderConsommablesFait();
   },
 
   majLigneConsommable(index, champ, val) {
-    if (!this._consommablesTemp || !this._consommablesTemp[index]) return;
-    if (champ === 'montant') {
-      this._consommablesTemp[index].montant = parseFloat(val) || 0;
-      this._majTotalConsommables();
+    const c = this._consommablesTemp && this._consommablesTemp[index];
+    if (!c) return;
+    if (champ === 'quantite') {
+      c.quantite = Math.max(1, parseFloat(val) || 1);
+      if (parseFloat(c.prixUnit) > 0) c.montant = Math.round(c.prixUnit * c.quantite * 100) / 100;
+      this._consommablesTemp[index] = this._normaliserLigneConso(c);
+      this._renderConsommablesFait();
+    } else if (champ === 'montant' || champ === 'refacMontant') {
+      c[champ] = Math.max(0, parseFloat(val) || 0);
+      this._consommablesTemp[index] = this._normaliserLigneConso(c);
+      this._renderConsommablesFait();
+    } else if (champ === 'source' || champ === 'refacMode') {
+      c[champ] = val;
+      this._consommablesTemp[index] = this._normaliserLigneConso(c);
+      this._renderConsommablesFait();
     } else {
-      this._consommablesTemp[index][champ] = val;
+      c[champ] = val;
     }
+  },
+
+  _consommablesPourSauvegarde() {
+    return (this._consommablesTemp || [])
+      .map(c => this._normaliserLigneConso(c))
+      .filter(c => c.montant > 0 || (c.nom && String(c.nom).trim()))
+      .map(c => {
+        const r = Object.assign({}, c);
+        r.nom = String(r.nom || '').trim() || (r.typeChoisi || 'Consommable');
+        r.fournisseur = String(r.fournisseur || '').trim();
+        r.benevoleNom = (r.source === 'benevole') ? (r.benevoleNom || this._benevoleDefautFait || '') : '';
+        return r;
+      });
   },
 
   supprimerLigneConsommable(index) {
@@ -414,6 +522,7 @@ const Missions = {
 
     // Initialisation des consommables
     const benevolesMission = (typeof Storage !== 'undefined' && Storage.getBenevoles) ? Storage.getBenevoles(i) : [];
+    this._consCtx = 'Fait';
     this._benevoleDefautFait = benevolesMission.length > 0 ? benevolesMission[0] : (i.benevole || '');
     this._consommablesTemp = (Array.isArray(i.fraisConsommables) && i.fraisConsommables.length > 0)
       ? JSON.parse(JSON.stringify(i.fraisConsommables))
@@ -497,22 +606,7 @@ const Missions = {
     }
 
     // Enregistrement des consommables sur l'intervention
-    const consommables = (this._consommablesTemp || [])
-      .filter(c => (parseFloat(c.montant) > 0) || (c.nom && c.nom.trim()))
-      .map(c => ({
-        id: c.id || (Date.now() + Math.random()),
-        typeChoisi: c.typeChoisi || '',
-        nom: (c.nom || '').trim() || (c.typeChoisi || 'Consommable'),
-        montant: Math.round((parseFloat(c.montant) || 0) * 100) / 100,
-        fournisseur: (c.fournisseur || '').trim(),
-        payeur: c.payeur === 'asso' ? 'asso' : 'benevole',
-        benevoleNom: c.payeur === 'benevole' ? (c.benevoleNom || this._benevoleDefautFait || '') : '',
-        rembourse: !!c.rembourse,
-        dateRemboursement: c.dateRemboursement || '',
-        modeRemboursement: c.modeRemboursement || '',
-        comptaPiece: c.comptaPiece || '',
-        noteRemboursement: c.noteRemboursement || ''
-      }));
+    const consommables = this._consommablesPourSauvegarde();
 
     list[idx].fraisConsommables = consommables;
 
@@ -630,6 +724,12 @@ const Missions = {
     const _donMntV = document.getElementById('missionsValiderDonMontant');
     if (_donMntV) { _donMntV.value = ''; _donMntV.style.display = 'none'; }
     this._peuplerVehicules('missionsValiderVehicule', i);
+
+    this._consCtx = 'Valider';
+    const _benevolesV = (typeof Storage !== 'undefined' && Storage.getBenevoles) ? Storage.getBenevoles(i) : [];
+    this._benevoleDefautFait = _benevolesV.length > 0 ? _benevolesV[0] : (i.benevole || '');
+    this._consommablesTemp = (Array.isArray(i.fraisConsommables) && i.fraisConsommables.length > 0) ? JSON.parse(JSON.stringify(i.fraisConsommables)) : [];
+    this._renderConsommablesFait();
 
     document.getElementById('missionsValiderModal').classList.add('active');
 
@@ -804,6 +904,7 @@ const Missions = {
     }
     list[idx].vehiculeProprietaireId = vehIdV || '';
     list[idx].vehiculeProprietaireNom = vehNomV || '';
+    list[idx].fraisConsommables = this._consommablesPourSauvegarde();
 
     Interventions.saveAll(list);
 
@@ -1102,6 +1203,20 @@ const Missions = {
                     <span>Don re\u00e7u \u00e0 cette occasion</span>
                   </label>
                   <input type="number" step="0.01" min="0" id="missionsValiderDonMontant" placeholder="Montant en \u20ac" style="display:none;margin-top:8px;padding:9px;border:1px solid var(--border);border-radius:8px;font-size:.88rem;width:100%;">
+                </div>
+              </div>
+
+              <div style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:16px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                  <strong style="font-size:.88rem;color:var(--text);">\uD83E\uDDF0 Consommables & Mat\u00e9riel</strong>
+                  <button type="button" class="btn btn-ghost" onclick="Missions.ajouterLigneConsommable()" style="font-size:.78rem;padding:4px 8px;background:#eff6ff;color:#2563eb;border:1px solid #bfdbfe;">
+                    \u2795 Ajouter un achat
+                  </button>
+                </div>
+                <div id="missionsValiderConsommablesList"></div>
+                <div id="missionsValiderConsommablesTotalDiv" style="display:none;margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);font-size:.85rem;justify-content:space-between;align-items:center;">
+                  <span style="color:var(--text-light);font-size:.82rem;">Total consommables :</span>
+                  <strong id="missionsValiderConsommablesTotal" style="color:#2563eb;font-size:.95rem;">0,00 \u20ac</strong>
                 </div>
               </div>
 
