@@ -3,7 +3,7 @@
 // Cache l'app pour hors-ligne + mises Ã  jour auto
 // ============================================================
 
-const CACHE = 'bricobol-v78';
+const CACHE = 'bricobol-v79';
 const ASSETS = [
   '/', '/bricobol/',
   '/bricobol/index.html',

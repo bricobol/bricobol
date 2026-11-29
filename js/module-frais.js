@@ -48,6 +48,218 @@ const Frais = {
     this.render();
   },
 
+  // ============================================================
+  // HELPERS FLUX CONSOMMABLES (SOURCE / REFACTURATION / COMPTA)
+  // ============================================================
+
+  _modeleConso(c) {
+    if (!c) return { legacy: false, source: 'benevole', montant: 0, refacMode: 'non', refacMontant: 0 };
+    if (!c.source) {
+      const m = parseFloat(c.montant) || 0;
+      if (c.payeur === 'asso') {
+        return { legacy: true, source: 'stock', montant: 0, refacMode: 'reference', refacMontant: m };
+      }
+      return { legacy: true, source: 'benevole', montant: m, refacMode: 'non', refacMontant: 0 };
+    }
+    const source = (c.source === 'stock' || c.source === 'achat_asso' || c.source === 'benevole') ? c.source : 'benevole';
+    const montant = parseFloat(c.montant) || 0;
+    const refacMode = (c.refacMode === 'reference' || c.refacMode === 'libre' || c.refacMode === 'non') ? c.refacMode : 'non';
+    const refacMontant = (refacMode === 'non') ? 0 : (parseFloat(c.refacMontant) || 0);
+    return { legacy: false, source: source, montant: montant, refacMode: refacMode, refacMontant: refacMontant };
+  },
+
+  _flux(c) {
+    const mod = this._modeleConso(c);
+    const list = [];
+    if (mod.legacy && c.payeur === 'asso') {
+      if (mod.refacMontant > 0 || c.rembourse) {
+        list.push({
+          type: 'encaisser',
+          montant: mod.refacMontant,
+          fait: !!c.rembourse,
+          date: c.dateRemboursement || '',
+          mode: c.modeRemboursement || '',
+          piece: c.comptaPiece || '',
+          id: c.refacComptaId || c.comptaId || '',
+          note: c.noteRemboursement || ''
+        });
+      }
+      return list;
+    }
+    if (mod.source === 'benevole' && (mod.montant > 0 || c.rembourse)) {
+      list.push({
+        type: 'remb_benevole',
+        montant: mod.montant,
+        fait: !!c.rembourse,
+        date: c.dateRemboursement || '',
+        mode: c.modeRemboursement || '',
+        piece: c.comptaPiece || '',
+        id: c.comptaId || '',
+        note: c.noteRemboursement || ''
+      });
+    } else if (mod.source === 'achat_asso' && (mod.montant > 0 || c.rembourse)) {
+      list.push({
+        type: 'achat_asso',
+        montant: mod.montant,
+        fait: !!c.rembourse,
+        date: c.dateRemboursement || '',
+        mode: c.modeRemboursement || '',
+        piece: c.comptaPiece || '',
+        id: c.comptaId || '',
+        note: c.noteRemboursement || ''
+      });
+    }
+    if (!mod.legacy && mod.refacMode !== 'non' && (mod.refacMontant > 0 || c.refacRecu)) {
+      list.push({
+        type: 'encaisser',
+        montant: mod.refacMontant,
+        fait: !!c.refacRecu,
+        date: c.refacDate || '',
+        mode: c.refacPaiement || '',
+        piece: c.refacComptaPiece || '',
+        id: c.refacComptaId || '',
+        note: c.refacNote || ''
+      });
+    }
+    return list;
+  },
+
+  _libelleSourceConso(c) {
+    const mod = this._modeleConso(c);
+    if (mod.source === 'stock') return '\uD83D\uDCE6 Stock association';
+    if (mod.source === 'achat_asso') return '\uD83C\uDFE2 Achat direct asso';
+    return '\uD83D\uDC64 Avanc\u00e9 par b\u00e9n\u00e9vole';
+  },
+
+  _libelleFluxAction(fluxType) {
+    if (fluxType === 'remb_benevole') return '\u2705 Rembourser';
+    if (fluxType === 'achat_asso') return '\uD83D\uDCB8 Enregistrer l\'achat';
+    return '\uD83D\uDCB0 Re\u00e7u';
+  },
+
+  _libelleFluxTitre(fluxType) {
+    if (fluxType === 'remb_benevole') return '\u2705 Rembourser le b\u00e9n\u00e9vole';
+    if (fluxType === 'achat_asso') return '\uD83D\uDCB8 Enregistrer l\'achat association';
+    return '\uD83D\uDCB0 Encaisser la refacturation adh\u00e9rent';
+  },
+
+  _libelleFluxStatut(flux, c) {
+    if (flux.type === 'remb_benevole') {
+      return flux.fait
+        ? '\u2713 Rembours\u00e9' + (c && c.benevoleNom ? ' (' + c.benevoleNom + ')' : '')
+        : '\u23F3 \u00C0 rembourser au b\u00e9n\u00e9vole';
+    }
+    if (flux.type === 'achat_asso') {
+      return flux.fait ? '\u2713 Achat asso comptabilis\u00e9' : '\u23F3 Achat asso \u00e0 comptabiliser';
+    }
+    return flux.fait ? '\u2713 Refacturation re\u00e7ue' : '\u23F3 Refacturation \u00e0 encaisser';
+  },
+
+  _prochainePiece(entries, prefix) {
+    const list = Array.isArray(entries) ? entries : [];
+    const rx = new RegExp('^' + prefix + '-(\\d+)$', 'i');
+    let maxNum = 0;
+    list.forEach(e => {
+      if (!e || !e.piece) return;
+      const m = String(e.piece).trim().match(rx);
+      if (m) {
+        const val = parseInt(m[1], 10);
+        if (!isNaN(val) && val > maxNum) maxNum = val;
+      }
+    });
+    return prefix + '-' + String(maxNum + 1).padStart(3, '0');
+  },
+
+  _indexEcriture(entries, id, piece) {
+    const list = Array.isArray(entries) ? entries : [];
+    if (id !== undefined && id !== null && String(id) !== '') {
+      const idxById = list.findIndex(e => e && String(e.id) === String(id));
+      if (idxById !== -1) return idxById;
+    }
+    if (piece) {
+      const idxByPiece = list.findIndex(e => e && String(e.piece) === String(piece));
+      if (idxByPiece !== -1) return idxByPiece;
+    }
+    return -1;
+  },
+
+  _migrerLigneLegacy(c) {
+    if (!c || c.source) return false;
+    const m = parseFloat(c.montant) || 0;
+    if (c.payeur === 'asso') {
+      c.source = 'stock';
+      c.montant = 0;
+      c.refacMode = 'reference';
+      c.refacMontant = m;
+      c.refacRecu = !!c.rembourse;
+      c.refacDate = c.dateRemboursement || '';
+      c.refacPaiement = c.modeRemboursement || '';
+      c.refacComptaPiece = c.comptaPiece || '';
+      c.refacComptaId = c.refacComptaId || c.comptaId || '';
+      c.refacNote = c.noteRemboursement || '';
+      c.rembourse = false;
+      c.dateRemboursement = '';
+      c.modeRemboursement = '';
+      c.comptaPiece = '';
+      c.comptaId = '';
+      c.noteRemboursement = '';
+    } else {
+      c.source = 'benevole';
+      c.payeur = 'benevole';
+      c.refacMode = c.refacMode || 'non';
+      c.refacMontant = parseFloat(c.refacMontant) || 0;
+    }
+    return true;
+  },
+
+  _majFluxLigne(c, fluxType, patch) {
+    this._migrerLigneLegacy(c);
+    if (fluxType === 'encaisser') {
+      if (patch.fait !== undefined) c.refacRecu = !!patch.fait;
+      if (patch.date !== undefined) c.refacDate = patch.date;
+      if (patch.mode !== undefined) c.refacPaiement = patch.mode;
+      if (patch.piece !== undefined) c.refacComptaPiece = patch.piece;
+      if (patch.id !== undefined) c.refacComptaId = patch.id;
+      if (patch.note !== undefined) c.refacNote = patch.note;
+    } else {
+      if (patch.fait !== undefined) c.rembourse = !!patch.fait;
+      if (patch.date !== undefined) c.dateRemboursement = patch.date;
+      if (patch.mode !== undefined) c.modeRemboursement = patch.mode;
+      if (patch.piece !== undefined) c.comptaPiece = patch.piece;
+      if (patch.id !== undefined) c.comptaId = patch.id;
+      if (patch.note !== undefined) c.noteRemboursement = patch.note;
+    }
+  },
+
+  _findConso(interventionId, consoId) {
+    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
+    const idxInter = inters.findIndex(i => String(i.id) === String(interventionId));
+    if (idxInter === -1) return null;
+    const inter = inters[idxInter];
+    if (!Array.isArray(inter.fraisConsommables)) return null;
+    const idxConso = inter.fraisConsommables.findIndex(c => String(c.id) === String(consoId));
+    if (idxConso === -1) return null;
+    return { inters: inters, idxInter: idxInter, inter: inter, idxConso: idxConso, c: inter.fraisConsommables[idxConso] };
+  },
+
+  _lireEntries() {
+    if (typeof Compta !== 'undefined' && Compta.getAll) return Compta.getAll();
+    if (typeof Storage !== 'undefined' && Storage.getEntries) return Storage.getEntries();
+    return [];
+  },
+
+  _ecrireEntries(entries) {
+    if (typeof Compta !== 'undefined' && Compta.saveAll) Compta.saveAll(entries);
+    else if (typeof Storage !== 'undefined' && Storage.saveEntries) Storage.saveEntries(entries);
+  },
+
+  _rafraichirApresConso(avecInterventions) {
+    if (typeof Compta !== 'undefined' && Compta.render) Compta.render();
+    if (avecInterventions && typeof Interventions !== 'undefined' && Interventions.render) Interventions.render();
+    if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
+    this.render();
+    if (typeof BricoBol !== 'undefined' && BricoBol.updateStorageInfo) BricoBol.updateStorageInfo();
+  },
   getAllConsommables() {
     const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
     const items = [];
@@ -71,23 +283,28 @@ const Frais = {
     const q = (document.getElementById('fraisSearch') ? document.getElementById('fraisSearch').value : '').toLowerCase();
     const filtre = document.getElementById('fraisFilterStatut') ? document.getElementById('fraisFilterStatut').value : '';
     return this.getAllConsommables().filter(c => {
+      const flux = this._flux(c);
       if (q) {
-        const hay = [c.nom, c.typeChoisi, c.fournisseur, c.benevoleNom, c.interventionNumero, c.demandeur, c.comptaPiece].join(' ').toLowerCase();
+        const pieces = flux.map(fl => fl.piece).filter(Boolean).join(' ');
+        const hay = [c.nom, c.typeChoisi, c.fournisseur, c.benevoleNom, c.interventionNumero, c.demandeur, c.comptaPiece, c.refacComptaPiece, pieces].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
+      const hasAttente = flux.some(fl => !fl.fait);
+      const hasBenevAttente = flux.some(fl => !fl.fait && fl.type === 'remb_benevole');
+      const hasAssoAttente = flux.some(fl => !fl.fait && (fl.type === 'encaisser' || fl.type === 'achat_asso'));
+      const allDone = flux.length > 0 && flux.every(fl => fl.fait);
       if (filtre === 'a_rembourser') {
-        if (c.rembourse) return false;
+        if (!hasAttente) return false;
       } else if (filtre === 'benevole_attente') {
-        if (c.rembourse || c.payeur === 'asso') return false;
+        if (!hasBenevAttente) return false;
       } else if (filtre === 'asso_attente') {
-        if (c.rembourse || c.payeur !== 'asso') return false;
+        if (!hasAssoAttente) return false;
       } else if (filtre === 'rembourse') {
-        if (!c.rembourse) return false;
+        if (!allDone) return false;
       }
       return true;
     });
   },
-
   getFiltered() {
     const q = (document.getElementById('fraisSearch') ? document.getElementById('fraisSearch').value : '').toLowerCase();
     const filtre = document.getElementById('fraisFilterStatut') ? document.getElementById('fraisFilterStatut').value : '';
@@ -108,7 +325,7 @@ const Frais = {
 
     // Badge en attente sur l'onglet Consommables
     const tousConsos = this.getAllConsommables();
-    const nbConsoAttente = tousConsos.filter(c => !c.rembourse).length;
+    const nbConsoAttente = tousConsos.reduce((s, c) => s + this._flux(c).filter(fl => !fl.fait).length, 0);
     const badgeTab = document.getElementById('fraisBadgeConsoAttente');
     if (badgeTab) {
       if (nbConsoAttente > 0) {
@@ -180,43 +397,59 @@ const Frais = {
   _renderSousOngletConsommables(container, tousConsos) {
     const list = this.getFilteredConsommables();
 
-    const benevolesAttente = tousConsos.filter(c => !c.rembourse && c.payeur !== 'asso').reduce((s, c) => s + (parseFloat(c.montant) || 0), 0);
-    const assoAttente = tousConsos.filter(c => !c.rembourse && c.payeur === 'asso').reduce((s, c) => s + (parseFloat(c.montant) || 0), 0);
-    const totalRegle = tousConsos.filter(c => c.rembourse).reduce((s, c) => s + (parseFloat(c.montant) || 0), 0);
+    let benevolesAttente = 0;
+    let achatsAssoAttente = 0;
+    let aEncaisserAttente = 0;
+    let totalValide = 0;
+
+    tousConsos.forEach(c => {
+      this._flux(c).forEach(fl => {
+        const m = parseFloat(fl.montant) || 0;
+        if (fl.fait) {
+          totalValide += m;
+        } else if (fl.type === 'remb_benevole') {
+          benevolesAttente += m;
+        } else if (fl.type === 'achat_asso') {
+          achatsAssoAttente += m;
+        } else if (fl.type === 'encaisser') {
+          aEncaisserAttente += m;
+        }
+      });
+    });
 
     const elStat1Label = document.getElementById('fraisStat1Label');
     const elStat1Val = document.getElementById('fraisStatARembourser');
     const elStat1Sub = document.getElementById('fraisStat1Sub');
-    if (elStat1Label) elStat1Label.textContent = '👤 Bénévoles à rembourser';
-    if (elStat1Val) elStat1Val.textContent = benevolesAttente.toFixed(2) + ' €';
-    if (elStat1Sub) elStat1Sub.textContent = 'Dépenses à valider';
+    if (elStat1Label) elStat1Label.textContent = '\uD83D\uDC64 B\u00e9n\u00e9voles \u00e0 rembourser';
+    if (elStat1Val) elStat1Val.textContent = benevolesAttente.toFixed(2) + ' \u20ac';
+    if (elStat1Sub) elStat1Sub.textContent = 'D\u00e9penses b\u00e9n\u00e9voles en attente';
 
     const elStat2Label = document.getElementById('fraisStat2Label');
     const elStat2Val = document.getElementById('fraisStatKm');
     const elStat2Sub = document.getElementById('fraisStat2Sub');
-    if (elStat2Label) elStat2Label.textContent = '🏢 Asso à créditer';
-    if (elStat2Val) elStat2Val.textContent = assoAttente.toFixed(2) + ' €';
-    if (elStat2Sub) elStat2Sub.textContent = 'Recettes à encaisser';
+    if (elStat2Label) elStat2Label.textContent = '\uD83D\uDCB0 \u00C0 encaisser (adh\u00e9rents)';
+    if (elStat2Val) elStat2Val.textContent = aEncaisserAttente.toFixed(2) + ' \u20ac';
+    if (elStat2Sub) elStat2Sub.textContent = 'Refacturations en attente';
 
     const elStat3Label = document.getElementById('fraisStat3Label');
     const elStat3Val = document.getElementById('fraisStatNb');
     const elStat3Sub = document.getElementById('fraisStat3Sub');
-    if (elStat3Label) elStat3Label.textContent = 'Articles';
-    if (elStat3Val) elStat3Val.textContent = tousConsos.length;
-    if (elStat3Sub) elStat3Sub.textContent = 'Total consommables';
+    if (elStat3Label) elStat3Label.textContent = '\uD83C\uDFE2 Achats asso en attente';
+    if (elStat3Val) elStat3Val.textContent = achatsAssoAttente.toFixed(2) + ' \u20ac';
+    if (elStat3Sub) elStat3Sub.textContent = tousConsos.length + ' article' + (tousConsos.length > 1 ? 's' : '') + ' au total';
 
     const elStat4Label = document.getElementById('fraisStat4Label');
     const elStat4Val = document.getElementById('fraisStatTotal');
     const elStat4Sub = document.getElementById('fraisStat4Sub');
-    if (elStat4Label) elStat4Label.textContent = '✅ Déjà validé compta';
-    if (elStat4Val) elStat4Val.textContent = totalRegle.toFixed(2) + ' €';
-    if (elStat4Sub) elStat4Sub.textContent = 'Remboursé ou crédité';
+    if (elStat4Label) elStat4Label.textContent = '\u2705 D\u00e9j\u00e0 valid\u00e9 compta';
+    if (elStat4Val) elStat4Val.textContent = totalValide.toFixed(2) + ' \u20ac';
+    if (elStat4Sub) elStat4Sub.textContent = 'D\u00e9penses et recettes enregistr\u00e9es';
 
     const cnt = document.getElementById('fraisCount');
-    if (cnt) cnt.textContent = `${list.length} article${list.length > 1 ? 's' : ''} consommable${list.length > 1 ? 's' : ''}`;
+    if (cnt) cnt.textContent = list.length + ' article' + (list.length > 1 ? 's' : '') + ' consommable' + (list.length > 1 ? 's' : '');
 
     if (list.length === 0) {
-      container.innerHTML = '<div class="card"><div class="empty-state">Aucun consommable enregistré. Les consommables sont saisis lors de la validation des interventions dans « Missions ».</div></div>';
+      container.innerHTML = '<div class="card"><div class="empty-state">Aucun consommable enregistr\u00e9. Les consommables sont saisis lors de la validation des interventions dans \u00ab Missions \u00bb.</div></div>';
       return;
     }
 
@@ -224,55 +457,88 @@ const Frais = {
   },
 
   renderConsommableCard(c) {
-    const isBenevole = c.payeur !== 'asso';
-    const isRegle = !!c.rembourse;
-    const statutClass = isRegle ? 'success' : (isBenevole ? 'warning' : 'orange');
-    const badgeStatut = isRegle
-      ? `<span class="badge badge-success">✓ ${isBenevole ? 'Remboursé bénévole' : 'Crédité asso'}</span>`
-      : (isBenevole
-          ? '<span class="badge badge-warning">⏳ À rembourser au bénévole</span>'
-          : '<span class="badge" style="background:#fed7aa;color:#9a3412;">⏳ À créditer au compte asso</span>');
-    const tiersLibelle = isBenevole
-      ? `👤 Avancé par : <strong>${Utils.escapeHtml(c.benevoleNom || 'Bénévole')}</strong>`
-      : `🏢 Fourni par l'asso / Réglé par adhérent : <strong>${Utils.escapeHtml(c.demandeur || 'Association')}</strong>`;
+    const mod = this._modeleConso(c);
+    const flux = this._flux(c);
+    const hasPending = flux.some(fl => !fl.fait);
+    const allDone = flux.length > 0 && !hasPending;
+    const statutClass = allDone ? 'success' : (hasPending ? 'warning' : 'neutral');
+    const borderColor = allDone ? '#16a34a' : (hasPending ? '#f59e0b' : '#94a3b8');
 
-    return `
-      <div class="adh-card statut-${statutClass}" style="border-left:5px solid ${isRegle ? '#16a34a' : (isBenevole ? '#f59e0b' : '#ea580c')};margin-bottom:8px;cursor:pointer;" onclick="Frais.openConsommableDetail('${c.interventionId}', '${c.id}')">
-        <div class="adh-card-info">
-          <div class="adh-card-name" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
-            <div>
-              <span class="adh-card-numero" style="background:#f1f5f9;color:#0f172a;padding:2px 6px;border-radius:4px;font-size:.78rem;">🧰 ${Utils.escapeHtml(c.interventionNumero || 'INT')}</span>
-              <strong>${Utils.escapeHtml(c.nom || c.typeChoisi || 'Consommable')}</strong>
-            </div>
-            <div style="font-size:1.15rem;font-weight:800;color:${isRegle ? 'var(--success)' : (isBenevole ? '#d97706' : '#ea580c')};">
-              ${(c.montant || 0).toFixed(2)} €
-            </div>
-          </div>
-          <div class="adh-card-details" style="margin-top:6px;font-size:.85rem;line-height:1.5;">
-            ${tiersLibelle}<br>
-            🛠️ Intervention : <strong>${Utils.escapeHtml(c.interventionNumero)}</strong> — ${Utils.escapeHtml(c.demandeur || 'Demandeur')} · 📅 ${Utils.formatDate(c.dateIntervention)}<br>
-            ${c.fournisseur ? `🏪 Fournisseur : <em>${Utils.escapeHtml(c.fournisseur)}</em><br>` : ''}
-            ${badgeStatut}
-            ${c.comptaPiece ? ` · 💰 Écriture compta : <strong>${Utils.escapeHtml(c.comptaPiece)}</strong>` : ''}
-            ${c.dateRemboursement ? ` · 📅 Réglé le ${Utils.formatDate(c.dateRemboursement)} (${Utils.escapeHtml(c.modeRemboursement || '')})` : ''}
-          </div>
-        </div>
-        <div class="adh-card-actions" style="display:flex;flex-direction:row;align-items:center;gap:6px;justify-content:flex-end;">
-          ${!isRegle ? `
-            <button class="btn ${isBenevole ? 'btn-success' : ''}" style="${!isBenevole ? 'background:#ea580c;color:#fff;' : ''}font-size:.82rem;padding:7px 11px;white-space:nowrap;" onclick="event.stopPropagation();Frais.openRembourseConsommableModal('${c.interventionId}', '${c.id}')">
-              ${isBenevole ? '✅ Rembourser' : '💰 Créditer l\'asso'}
-            </button>
-          ` : `
-            <button class="btn btn-warning" style="font-size:.78rem;padding:6px 10px;white-space:nowrap;" onclick="event.stopPropagation();Frais.annulerRembourseConsommable('${c.interventionId}', '${c.id}')" title="Annuler le règlement compta et remettre en attente">
-              ↩️ Annuler règlement
-            </button>
-          `}
-          <button class="adh-btn-edit" onclick="event.stopPropagation();Frais.openConsommableEditModal('${c.interventionId}', '${c.id}')" title="Modifier le consommable">✏️</button>
-          <button class="adh-btn-del" onclick="event.stopPropagation();Frais.supprimerConsommable('${c.interventionId}', '${c.id}')" title="Supprimer">🗑️</button>
-        </div>
-      </div>`;
+    const sourceBadge = '<span class="badge" style="background:#e2e8f0;color:#1e293b;margin-right:4px;">' + Utils.escapeHtml(this._libelleSourceConso(c)) + '</span>';
+
+    const fluxBadges = flux.length === 0
+      ? '<span class="badge" style="background:#f1f5f9;color:#475569;">\u2139\uFE0F Aucun mouvement financier</span>'
+      : flux.map(fl => {
+          const stText = Utils.escapeHtml(this._libelleFluxStatut(fl, c)) + ' (' + fl.montant.toFixed(2) + ' \u20ac)';
+          const piecePart = fl.piece ? ' \u00b7 ' + Utils.escapeHtml(fl.piece) : '';
+          if (fl.fait) {
+            return '<span class="badge badge-success" style="margin-right:4px;">' + stText + piecePart + '</span>';
+          }
+          const bg = fl.type === 'remb_benevole' ? '#fef3c7' : (fl.type === 'achat_asso' ? '#e0f2fe' : '#fed7aa');
+          const fg = fl.type === 'remb_benevole' ? '#92400e' : (fl.type === 'achat_asso' ? '#075985' : '#9a3412');
+          return '<span class="badge" style="background:' + bg + ';color:' + fg + ';margin-right:4px;">' + stText + '</span>';
+        }).join('');
+
+    const montantsHeader = [];
+    if (mod.montant > 0) {
+      const lblCo = mod.source === 'achat_asso' ? 'Co\u00fbt asso' : 'Avance b\u00e9n\u00e9vole';
+      montantsHeader.push(lblCo + ' : <strong>' + mod.montant.toFixed(2) + ' \u20ac</strong>');
+    }
+    if (mod.refacMode !== 'non' && mod.refacMontant > 0) {
+      montantsHeader.push('Refacturation : <strong>' + mod.refacMontant.toFixed(2) + ' \u20ac</strong>');
+    }
+    const headerAmountHtml = montantsHeader.length > 0
+      ? montantsHeader.join(' <span style="color:var(--text-light);font-weight:400;">|</span> ')
+      : '<span style="color:var(--text-light);font-size:.9rem;">0.00 \u20ac</span>';
+
+    const tiersLine = mod.source === 'benevole'
+      ? '\uD83D\uDC64 Avanc\u00e9 par : <strong>' + Utils.escapeHtml(c.benevoleNom || 'B\u00e9n\u00e9vole') + '</strong>'
+      : (mod.source === 'achat_asso'
+          ? '\uD83C\uDFE2 Achat direct par l\'association'
+          : '\uD83D\uDCE6 Pr\u00e9lev\u00e9 sur stock association');
+
+    const datesCompta = flux.filter(fl => fl.fait && fl.date).map(fl => {
+      return '\uD83D\uDCC5 ' + Utils.escapeHtml(fl.piece || fl.type) + ' le ' + Utils.formatDate(fl.date) + (fl.mode ? ' (' + Utils.escapeHtml(fl.mode) + ')' : '');
+    }).join(' \u00b7 ');
+
+    const actionButtons = flux.map(fl => {
+      if (!fl.fait) {
+        const btnStyle = fl.type === 'remb_benevole'
+          ? 'background:var(--success);color:#fff;'
+          : (fl.type === 'achat_asso' ? 'background:#0284c7;color:#fff;' : 'background:#ea580c;color:#fff;');
+        return '<button class="btn" style="' + btnStyle + 'font-size:.8rem;padding:6px 10px;white-space:nowrap;" onclick="event.stopPropagation();Frais.openRembourseConsommableModal(\'' + Utils.escapeHtml(String(c.interventionId)) + '\', \'' + Utils.escapeHtml(String(c.id)) + '\', \'' + fl.type + '\')">' +
+          Utils.escapeHtml(this._libelleFluxAction(fl.type)) + ' (' + fl.montant.toFixed(2) + ' \u20ac)</button>';
+      }
+      const shortCancel = fl.type === 'remb_benevole' ? 'Annuler remb.' : (fl.type === 'achat_asso' ? 'Annuler achat' : 'Annuler re\u00e7u');
+      return '<button class="btn btn-warning" style="font-size:.76rem;padding:5px 9px;white-space:nowrap;" onclick="event.stopPropagation();Frais.annulerRembourseConsommable(\'' + Utils.escapeHtml(String(c.interventionId)) + '\', \'' + Utils.escapeHtml(String(c.id)) + '\', \'' + fl.type + '\')" title="Annuler l\'\u00e9criture compta">' +
+        '\u21A9\uFE0F ' + shortCancel + '</button>';
+    }).join('');
+
+    return '<div class="adh-card statut-' + statutClass + '" style="border-left:5px solid ' + borderColor + ';margin-bottom:8px;cursor:pointer;" onclick="Frais.openConsommableDetail(\'' + Utils.escapeHtml(String(c.interventionId)) + '\', \'' + Utils.escapeHtml(String(c.id)) + '\')">' +
+      '<div class="adh-card-info">' +
+        '<div class="adh-card-name" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">' +
+          '<div>' +
+            '<span class="adh-card-numero" style="background:#f1f5f9;color:#0f172a;padding:2px 6px;border-radius:4px;font-size:.78rem;">\uD83E\uDDF0 ' + Utils.escapeHtml(c.interventionNumero || 'INT') + '</span> ' +
+            '<strong>' + Utils.escapeHtml(c.nom || c.typeChoisi || 'Consommable') + '</strong>' +
+            (c.quantite ? ' <small style="color:var(--text-light);">(\u00d7' + Utils.escapeHtml(String(c.quantite)) + ')</small>' : '') +
+          '</div>' +
+          '<div style="font-size:1.02rem;color:#0f172a;">' + headerAmountHtml + '</div>' +
+        '</div>' +
+        '<div class="adh-card-details" style="margin-top:6px;font-size:.85rem;line-height:1.55;">' +
+          tiersLine + '<br>' +
+          '\uD83D\uDEE0\uFE0F Intervention : <strong>' + Utils.escapeHtml(c.interventionNumero) + '</strong> \u2014 ' + Utils.escapeHtml(c.demandeur || 'Demandeur') + ' \u00b7 \uD83D\uDCC5 ' + Utils.formatDate(c.dateIntervention) + '<br>' +
+          (c.fournisseur ? '\uD83C\uDFEA Fournisseur : <em>' + Utils.escapeHtml(c.fournisseur) + '</em><br>' : '') +
+          '<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;">' + sourceBadge + fluxBadges + '</div>' +
+          (datesCompta ? '<div style="margin-top:3px;font-size:.8rem;color:var(--text-light);">' + datesCompta + '</div>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="adh-card-actions" style="display:flex;flex-direction:row;align-items:center;gap:6px;justify-content:flex-end;flex-wrap:wrap;">' +
+        actionButtons +
+        '<button class="adh-btn-edit" onclick="event.stopPropagation();Frais.openConsommableEditModal(\'' + Utils.escapeHtml(String(c.interventionId)) + '\', \'' + Utils.escapeHtml(String(c.id)) + '\')" title="Modifier le consommable">\u270F\uFE0F</button>' +
+        '<button class="adh-btn-del" onclick="event.stopPropagation();Frais.supprimerConsommable(\'' + Utils.escapeHtml(String(c.interventionId)) + '\', \'' + Utils.escapeHtml(String(c.id)) + '\')" title="Supprimer">\uD83D\uDDD1\uFE0F</button>' +
+      '</div>' +
+    '</div>';
   },
-
   _trajetDetaille(f) {
     const inter = f.interventions || [];
     if (inter.length > 0 && typeof inter[0] === 'object' && inter[0].numero) {
@@ -876,8 +1142,7 @@ const Frais = {
     // 1) Créer l'écriture compta (dépense)
     const comptaList = (typeof Compta !== 'undefined') ? Compta.getAll() : Storage.getEntries();
     const comptaId = Date.now() + Math.random();
-    const pieceCount = comptaList.filter(e => e.type === 'depense').length + 1;
-    const piece = 'DEP-' + String(pieceCount).padStart(3, '0');
+    const piece = this._prochainePiece(comptaList, 'DEP');
 
     const entry = {
       id: comptaId,
@@ -925,41 +1190,61 @@ const Frais = {
   // VALIDATION & REMBOURSEMENT CONSOMMABLES (POUR LA COMPTA)
   // ============================================================
 
-  openRembourseConsommableModal(interventionId, consoId) {
-    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
-    const inter = inters.find(i => String(i.id) === String(interventionId));
-    if (!inter || !Array.isArray(inter.fraisConsommables)) {
+  openRembourseConsommableModal(interventionId, consoId, fluxType) {
+    const found = this._findConso(interventionId, consoId);
+    if (!found) {
       alert('Intervention ou consommable introuvable.');
       return;
     }
-    const conso = inter.fraisConsommables.find(c => String(c.id) === String(consoId));
-    if (!conso) {
-      alert('Consommable introuvable.');
+    const inter = found.inter;
+    const conso = found.c;
+    const flux = this._flux(conso);
+    let fl = fluxType ? flux.find(x => x.type === fluxType) : flux.find(x => !x.fait);
+    if (!fl && flux.length > 0) fl = flux[0];
+    if (!fl) {
+      alert('Aucune op\u00e9ration comptable en attente sur cet article.');
       return;
     }
-    const isBenevole = conso.payeur !== 'asso';
+    if (fl.fait) {
+      alert('Cette op\u00e9ration est d\u00e9j\u00e0 valid\u00e9e en comptabilit\u00e9 (' + (fl.piece || 'pi\u00e8ce enregistr\u00e9e') + ').');
+      return;
+    }
 
     document.getElementById('fraisConsoRembInterId').value = inter.id;
     document.getElementById('fraisConsoRembConsoId').value = conso.id;
-    document.getElementById('fraisConsoRembTitre').textContent = isBenevole
-      ? '✅ Rembourser le bénévole'
-      : '💰 Créditer le compte association';
-    document.getElementById('fraisConsoRembSousTitre').textContent = isBenevole
-      ? `Remboursement de frais avancés pour l'intervention ${inter.numero}`
-      : `Encaissement / Crédit pour matériel fourni sur l'intervention ${inter.numero}`;
-    document.getElementById('fraisConsoRembBeneficiaire').textContent = isBenevole
-      ? (conso.benevoleNom || 'Bénévole')
-      : 'Compte de l\'Association (recette)';
-    document.getElementById('fraisConsoRembArticle').textContent = (conso.nom || conso.typeChoisi) + (conso.fournisseur ? ' (' + conso.fournisseur + ')' : '');
-    document.getElementById('fraisConsoRembMontant').textContent = (conso.montant || 0).toFixed(2) + ' €';
+    const fluxInput = document.getElementById('fraisConsoRembFlux');
+    if (fluxInput) fluxInput.value = fl.type;
+
+    document.getElementById('fraisConsoRembTitre').textContent = this._libelleFluxTitre(fl.type);
+
+    if (fl.type === 'remb_benevole') {
+      document.getElementById('fraisConsoRembSousTitre').textContent = 'Remboursement de frais avanc\u00e9s pour l\'intervention ' + (inter.numero || '');
+      document.getElementById('fraisConsoRembBeneficiaire').textContent = conso.benevoleNom || 'B\u00e9n\u00e9vole';
+      document.getElementById('fraisConsoRembMode').value = 'Virement';
+    } else if (fl.type === 'achat_asso') {
+      document.getElementById('fraisConsoRembSousTitre').textContent = 'Achat direct association pour l\'intervention ' + (inter.numero || '');
+      document.getElementById('fraisConsoRembBeneficiaire').textContent = conso.fournisseur || 'Fournisseur / Association';
+      document.getElementById('fraisConsoRembMode').value = 'CB';
+    } else {
+      document.getElementById('fraisConsoRembSousTitre').textContent = 'Encaissement refacturation adh\u00e9rent sur l\'intervention ' + (inter.numero || '');
+      document.getElementById('fraisConsoRembBeneficiaire').textContent = (inter.demandeur || 'Adh\u00e9rent') + ' \u2192 Compte Association';
+      document.getElementById('fraisConsoRembMode').value = 'Esp\u00e8ces';
+    }
+
+    document.getElementById('fraisConsoRembArticle').textContent = (conso.nom || conso.typeChoisi || 'Article') + (conso.fournisseur ? ' (' + conso.fournisseur + ')' : '');
+    document.getElementById('fraisConsoRembMontant').textContent = (fl.montant || 0).toFixed(2) + ' \u20ac';
     document.getElementById('fraisConsoRembDate').value = Utils.todayISO();
-    document.getElementById('fraisConsoRembMode').value = isBenevole ? 'Virement' : 'Espèces';
     document.getElementById('fraisConsoRembNotes').value = '';
+
     const btn = document.getElementById('fraisConsoRembBtnValider');
     if (btn) {
-      btn.textContent = isBenevole
-        ? '💾 Valider et créer la dépense (DEP)'
-        : '💾 Valider et créditer le compte (REC)';
+      if (fl.type === 'remb_benevole') {
+        btn.textContent = '\uD83D\uDCBE Valider et cr\u00e9er la d\u00e9pense (DEP)';
+      } else if (fl.type === 'achat_asso') {
+        btn.textContent = '\uD83D\uDCBE Enregistrer la d\u00e9pense asso (DEP)';
+      } else {
+        btn.textContent = '\uD83D\uDCBE Valider l\'encaissement (REC)';
+      }
     }
 
     document.getElementById('fraisConsommableRembourseModal').classList.add('active');
@@ -974,59 +1259,78 @@ const Frais = {
     event.preventDefault();
     const interId = document.getElementById('fraisConsoRembInterId').value;
     const consoId = document.getElementById('fraisConsoRembConsoId').value;
+    const fluxInput = document.getElementById('fraisConsoRembFlux');
+    const requestedFlux = fluxInput ? fluxInput.value : '';
     const dateRemb = document.getElementById('fraisConsoRembDate').value;
     const mode = document.getElementById('fraisConsoRembMode').value;
     const note = document.getElementById('fraisConsoRembNotes').value.trim();
 
-    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
-    const idxInter = inters.findIndex(i => String(i.id) === String(interId));
-    if (idxInter === -1) { alert('Intervention introuvable.'); return; }
+    const found = this._findConso(interId, consoId);
+    if (!found) { alert('Intervention ou consommable introuvable.'); return; }
 
-    const inter = inters[idxInter];
-    if (!Array.isArray(inter.fraisConsommables)) { alert('Consommables introuvables.'); return; }
+    const inters = found.inters;
+    const inter = found.inter;
+    const c = found.c;
 
-    const idxConso = inter.fraisConsommables.findIndex(c => String(c.id) === String(consoId));
-    if (idxConso === -1) { alert('Consommable introuvable.'); return; }
+    this._migrerLigneLegacy(c);
 
-    const c = inter.fraisConsommables[idxConso];
-    const montant = parseFloat(c.montant) || 0;
+    const flux = this._flux(c);
+    const fl = requestedFlux ? flux.find(x => x.type === requestedFlux) : flux.find(x => !x.fait);
+    if (!fl) { alert('Op\u00e9ration comptable introuvable sur cet article.'); return; }
+    if (fl.fait) { alert('Cette op\u00e9ration est d\u00e9j\u00e0 valid\u00e9e.'); this.closeRembourseConsommableModal(); return; }
+
+    const montant = parseFloat(fl.montant) || 0;
     if (montant <= 0) { alert('Le montant est nul.'); return; }
 
-    const isBenevole = c.payeur !== 'asso';
-
-    // 1) Créer l'écriture comptable
-    const comptaList = (typeof Compta !== 'undefined') ? Compta.getAll() : Storage.getEntries();
+    const comptaList = this._lireEntries();
     const comptaId = Date.now() + Math.random();
+    const libArticle = (c.nom || c.typeChoisi || 'Consommable') + (c.fournisseur ? ' (' + c.fournisseur + ')' : '');
 
     let pieceNum = '';
     let entry = null;
 
-    if (isBenevole) {
-      // Dépense : remboursement du bénévole
-      const countDep = comptaList.filter(e => e.type === 'depense').length + 1;
-      pieceNum = 'DEP-' + String(countDep).padStart(3, '0');
+    if (fl.type === 'remb_benevole') {
+      pieceNum = this._prochainePiece(comptaList, 'DEP');
       entry = {
         id: comptaId,
         type: 'depense',
         date: dateRemb || Utils.todayISO(),
         piece: pieceNum,
         yapla: '-',
-        tiers: c.benevoleNom || 'Bénévole',
+        tiers: c.benevoleNom || 'B\u00e9n\u00e9vole',
         intervention: inter.numero || 'Aucune',
         paiement: mode,
         items: [{
-          name: '🧰 ' + (c.nom || c.typeChoisi) + (c.fournisseur ? ' (' + c.fournisseur + ')' : ''),
+          name: '\uD83E\uDDF0 ' + libArticle,
           amount: montant,
           category: 'variable'
         }],
         total: montant,
         source: 'consommable-remboursement',
-        notes: note || `Remboursement consommable intervention ${inter.numero}`
+        notes: note || ('Remboursement consommable intervention ' + (inter.numero || ''))
+      };
+    } else if (fl.type === 'achat_asso') {
+      pieceNum = this._prochainePiece(comptaList, 'DEP');
+      entry = {
+        id: comptaId,
+        type: 'depense',
+        date: dateRemb || Utils.todayISO(),
+        piece: pieceNum,
+        yapla: '-',
+        tiers: c.fournisseur || 'Fournisseur',
+        intervention: inter.numero || 'Aucune',
+        paiement: mode,
+        items: [{
+          name: '\uD83E\uDDF0 Achat consommable : ' + libArticle,
+          amount: montant,
+          category: 'variable'
+        }],
+        total: montant,
+        source: 'consommable-achat',
+        notes: note || ('Achat consommable association intervention ' + (inter.numero || ''))
       };
     } else {
-      // Recette : encaissement / crédit au compte de l'association
-      const countRec = comptaList.filter(e => e.type === 'recette').length + 1;
-      pieceNum = 'REC-' + String(countRec).padStart(3, '0');
+      pieceNum = this._prochainePiece(comptaList, 'REC');
       entry = {
         id: comptaId,
         type: 'recette',
@@ -1037,115 +1341,131 @@ const Frais = {
         intervention: inter.numero || 'Aucune',
         paiement: mode,
         items: [{
-          name: '🧰 Fourniture matériel / consommable : ' + (c.nom || c.typeChoisi) + (c.fournisseur ? ' (' + c.fournisseur + ')' : ''),
+          name: '\uD83E\uDDF0 Fourniture mat\u00e9riel / consommable : ' + libArticle,
           amount: montant,
           category: 'vente'
         }],
         total: montant,
         source: 'consommable-recette',
-        notes: note || `Consommable fourni sur intervention ${inter.numero}`
+        notes: note || ('Consommable refactur\u00e9 sur intervention ' + (inter.numero || ''))
       };
     }
 
     comptaList.push(entry);
-    if (typeof Compta !== 'undefined') Compta.saveAll(comptaList);
-    else Storage.saveEntries(comptaList);
+    this._ecrireEntries(comptaList);
 
-    // 2) Mettre à jour l'intervention
-    c.rembourse = true;
-    c.dateRemboursement = dateRemb;
-    c.modeRemboursement = mode;
-    c.comptaPiece = pieceNum;
-    c.noteRemboursement = note;
+    this._majFluxLigne(c, fl.type, {
+      fait: true,
+      date: dateRemb || Utils.todayISO(),
+      mode: mode,
+      piece: pieceNum,
+      id: comptaId,
+      note: note
+    });
 
     Storage.saveInterventions(inters);
-
-    // 3) Rafraîchir les vues
-    if (typeof Compta !== 'undefined') Compta.render();
-    if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
-    this.render();
     this.closeRembourseConsommableModal();
-    BricoBol.updateStorageInfo();
+    this._rafraichirApresConso(true);
 
-    const actionMsg = isBenevole ? 'Remboursement bénévole validé' : 'Crédit compte association validé';
-    alert(`✅ ${actionMsg}.\n\n💶 ${montant.toFixed(2)} € — ${mode}\n💰 Écriture compta : ${pieceNum}`);
+    const actionMsg = fl.type === 'remb_benevole'
+      ? 'Remboursement b\u00e9n\u00e9vole valid\u00e9'
+      : (fl.type === 'achat_asso' ? 'Achat association enregistr\u00e9' : 'Encaissement refacturation valid\u00e9');
+    alert('\u2705 ' + actionMsg + '.\n\n\uD83D\uDCB6 ' + montant.toFixed(2) + ' \u20ac \u2014 ' + mode + '\n\uD83D\uDCB0 \u00C9criture compta : ' + pieceNum);
   },
 
   // ============================================================
-  // FICHE DÉTAIL & GESTION DU CONSOMMABLE (MODIFIER / ANNULER / SUPPRIMER)
+  // FICHE DETAIL & GESTION DU CONSOMMABLE (MODIFIER / ANNULER / SUPPRIMER)
   // ============================================================
 
   openConsommableDetail(interventionId, consoId) {
-    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
-    const inter = inters.find(i => String(i.id) === String(interventionId));
-    if (!inter || !Array.isArray(inter.fraisConsommables)) return;
-    const c = inter.fraisConsommables.find(x => String(x.id) === String(consoId));
-    if (!c) return;
+    const found = this._findConso(interventionId, consoId);
+    if (!found) return;
+    const inter = found.inter;
+    const c = found.c;
+    const mod = this._modeleConso(c);
+    const flux = this._flux(c);
+    const hasPending = flux.some(fl => !fl.fait);
+    const allDone = flux.length > 0 && !hasPending;
 
-    const isBenevole = c.payeur !== 'asso';
-    const isRegle = !!c.rembourse;
-    const statutBadge = isRegle
-      ? `<span class="badge badge-success">✓ ${isBenevole ? 'Remboursé bénévole' : 'Crédité asso'}</span>`
-      : (isBenevole
-          ? '<span class="badge badge-warning">⏳ À rembourser au bénévole</span>'
-          : '<span class="badge" style="background:#fed7aa;color:#9a3412;">⏳ À créditer au compte asso</span>');
+    const statutBadge = allDone
+      ? '<span class="badge badge-success">\u2713 Tout valid\u00e9 compta</span>'
+      : (hasPending
+          ? '<span class="badge badge-warning">\u23F3 Op\u00e9ration(s) en attente</span>'
+          : '<span class="badge" style="background:#f1f5f9;color:#475569;">\u2139\uFE0F Sans mouvement</span>');
 
     const body = document.getElementById('fraisConsommableDetailBody');
     if (!body) return;
 
-    body.innerHTML = `
-      <div style="padding-bottom:14px;border-bottom:1px solid var(--border);margin-bottom:16px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-          <div style="font-size:1.25rem;font-weight:800;">${Utils.escapeHtml(c.nom || c.typeChoisi || 'Article')}</div>
-          ${statutBadge}
-        </div>
-        <div style="color:var(--text-light);font-size:.85rem;margin-top:4px;">Intervention : <strong>${Utils.escapeHtml(inter.numero)}</strong> — ${Utils.escapeHtml(inter.demandeur || '—')}</div>
-      </div>
+    const fluxRowsHtml = flux.length === 0
+      ? '<p style="font-size:.85rem;color:var(--text-light);">Aucun mouvement financier attendu pour cet article.</p>'
+      : flux.map(fl => {
+          const titreFl = fl.type === 'remb_benevole'
+            ? '\uD83D\uDC64 Remboursement b\u00e9n\u00e9vole (' + Utils.escapeHtml(c.benevoleNom || 'B\u00e9n\u00e9vole') + ')'
+            : (fl.type === 'achat_asso'
+                ? '\uD83C\uDFE2 D\u00e9pense achat association'
+                : '\uD83D\uDCB0 Encaissement refacturation adh\u00e9rent');
+          if (fl.fait) {
+            return '<div style="background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:10px;margin-bottom:8px;">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                '<strong style="color:#166534;">' + titreFl + '</strong>' +
+                '<span class="badge badge-success">\u2713 ' + fl.montant.toFixed(2) + ' \u20ac</span>' +
+              '</div>' +
+              '<div style="font-size:.82rem;margin-top:4px;color:#14532d;">' +
+                (fl.piece ? '\uD83D\uDCB0 Pi\u00e8ce : <strong>' + Utils.escapeHtml(fl.piece) + '</strong> \u00b7 ' : '') +
+                (fl.date ? '\uD83D\uDCC5 ' + Utils.formatDate(fl.date) : '') +
+                (fl.mode ? ' (' + Utils.escapeHtml(fl.mode) + ')' : '') +
+              '</div>' +
+              (fl.note ? '<div style="font-size:.8rem;margin-top:2px;color:#166534;">\uD83D\uDCDD ' + Utils.escapeHtml(fl.note) + '</div>' : '') +
+              '<div style="margin-top:8px;">' +
+                '<button class="btn btn-warning" style="font-size:.78rem;padding:5px 10px;" onclick="Frais.annulerRembourseConsommable(\'' + Utils.escapeHtml(String(inter.id)) + '\', \'' + Utils.escapeHtml(String(c.id)) + '\', \'' + fl.type + '\')">\u21A9\uFE0F Annuler cette \u00e9criture</button>' +
+              '</div>' +
+            '</div>';
+          }
+          const btnBg = fl.type === 'remb_benevole' ? 'background:var(--success);color:#fff;' : (fl.type === 'achat_asso' ? 'background:#0284c7;color:#fff;' : 'background:#ea580c;color:#fff;');
+          return '<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px;margin-bottom:8px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+              '<strong>' + titreFl + '</strong>' +
+              '<span class="badge badge-warning">\u23F3 ' + fl.montant.toFixed(2) + ' \u20ac</span>' +
+            '</div>' +
+            '<div style="margin-top:8px;">' +
+              '<button class="btn" style="' + btnBg + 'font-size:.82rem;padding:6px 12px;" onclick="Frais.closeConsommableDetail();Frais.openRembourseConsommableModal(\'' + Utils.escapeHtml(String(inter.id)) + '\', \'' + Utils.escapeHtml(String(c.id)) + '\', \'' + fl.type + '\')">' +
+                Utils.escapeHtml(this._libelleFluxAction(fl.type)) + ' (' + fl.montant.toFixed(2) + ' \u20ac)</button>' +
+            '</div>' +
+          '</div>';
+        }).join('');
 
-      <div class="adh-detail-section">
-        <h4>Montant & Fournisseur</h4>
-        <p style="font-size:1.35rem;font-weight:800;color:${isRegle ? 'var(--success)' : (isBenevole ? '#d97706' : '#ea580c')};margin-bottom:4px;">
-          ${(c.montant || 0).toFixed(2)} €
-        </p>
-        <p>🏪 Fournisseur : <strong>${Utils.escapeHtml(c.fournisseur || 'Non précisé')}</strong></p>
-      </div>
+    body.innerHTML =
+      '<div style="padding-bottom:14px;border-bottom:1px solid var(--border);margin-bottom:16px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">' +
+          '<div style="font-size:1.25rem;font-weight:800;">' + Utils.escapeHtml(c.nom || c.typeChoisi || 'Article') + '</div>' +
+          statutBadge +
+        '</div>' +
+        '<div style="color:var(--text-light);font-size:.85rem;margin-top:4px;">Intervention : <strong>' + Utils.escapeHtml(inter.numero) + '</strong> \u2014 ' + Utils.escapeHtml(inter.demandeur || '\u2014') + '</div>' +
+      '</div>' +
 
-      <div class="adh-detail-section">
-        <h4>Prise en charge</h4>
-        <p>${isBenevole ? '👤 Avancé par le bénévole : <strong>' + Utils.escapeHtml(c.benevoleNom || 'Bénévole non spécifié') + '</strong>' : '🏢 Fourni par l\'association / Réglé par l\'adhérent'}</p>
-        <p style="font-size:.82rem;color:var(--text-light);margin-top:2px;">
-          ${isBenevole ? '💡 Ce montant doit être remboursé au bénévole par l\'association.' : '💡 Ce montant crédite le compte de l\'association lors de l\'encaissement.'}
-        </p>
-      </div>
+      '<div class="adh-detail-section">' +
+        '<h4>Origine & Montants</h4>' +
+        '<p>Origine : <strong>' + Utils.escapeHtml(this._libelleSourceConso(c)) + '</strong></p>' +
+        (mod.source === 'benevole' ? '<p>\uD83D\uDC64 B\u00e9n\u00e9vole : <strong>' + Utils.escapeHtml(c.benevoleNom || 'Non pr\u00e9cis\u00e9') + '</strong></p>' : '') +
+        (c.quantite ? '<p>\uD83D\uDD22 Quantit\u00e9 : <strong>' + Utils.escapeHtml(String(c.quantite)) + '</strong></p>' : '') +
+        '<p>\uD83C\uDFEA Fournisseur : <strong>' + Utils.escapeHtml(c.fournisseur || 'Non pr\u00e9cis\u00e9') + '</strong></p>' +
+        (mod.montant > 0 ? '<p>\uD83D\uDCB6 Co\u00fbt / Avance : <strong>' + mod.montant.toFixed(2) + ' \u20ac</strong></p>' : '') +
+        (mod.refacMode !== 'non' && mod.refacMontant > 0 ? '<p>\uD83E\uDDFE Refacturation adh\u00e9rent : <strong>' + mod.refacMontant.toFixed(2) + ' \u20ac</strong></p>' : '') +
+      '</div>' +
 
-      ${isRegle ? `
-        <div class="adh-detail-section" style="background:#f0fdf4;border:1px solid #86efac;">
-          <h4 style="color:#166534;">✅ Règlement comptable validé</h4>
-          <p style="font-size:.88rem;">📅 Date de règlement : <strong>${Utils.formatDate(c.dateRemboursement)}</strong></p>
-          ${c.modeRemboursement ? `<p style="font-size:.88rem;">💳 Mode : <strong>${Utils.escapeHtml(c.modeRemboursement)}</strong></p>` : ''}
-          ${c.comptaPiece ? `<p style="font-size:.88rem;">💰 Écriture compta : <strong>${Utils.escapeHtml(c.comptaPiece)}</strong></p>` : ''}
-          ${c.noteRemboursement ? `<p style="font-size:.88rem;">📝 Note : ${Utils.escapeHtml(c.noteRemboursement)}</p>` : ''}
-        </div>
-      ` : ''}
+      '<div class="adh-detail-section">' +
+        '<h4>Flux comptables</h4>' +
+        fluxRowsHtml +
+      '</div>' +
 
-      <div class="adh-detail-actions" style="margin-top:20px;display:flex;gap:8px;flex-wrap:wrap;">
-        ${!isRegle ? `
-          <button class="btn ${isBenevole ? 'btn-success' : ''}" style="${!isBenevole ? 'background:#ea580c;color:#fff;' : ''}" onclick="Frais.closeConsommableDetail();Frais.openRembourseConsommableModal('${inter.id}', '${c.id}')">
-            ${isBenevole ? '✅ Rembourser le bénévole' : '💰 Créditer le compte asso'}
-          </button>
-        ` : `
-          <button class="btn btn-warning" onclick="Frais.annulerRembourseConsommable('${inter.id}', '${c.id}')">
-            ↩️ Annuler le règlement compta
-          </button>
-        `}
-        <button class="btn btn-secondary" onclick="Frais.closeConsommableDetail();Frais.openConsommableEditModal('${inter.id}', '${c.id}')">
-          ✏️ Modifier
-        </button>
-        <button class="btn btn-danger" onclick="Frais.supprimerConsommable('${inter.id}', '${c.id}')">
-          🗑️ Supprimer
-        </button>
-      </div>
-    `;
+      '<div class="adh-detail-actions" style="margin-top:20px;display:flex;gap:8px;flex-wrap:wrap;">' +
+        '<button class="btn btn-secondary" onclick="Frais.closeConsommableDetail();Frais.openConsommableEditModal(\'' + Utils.escapeHtml(String(inter.id)) + '\', \'' + Utils.escapeHtml(String(c.id)) + '\')">' +
+          '\u270F\uFE0F Modifier' +
+        '</button>' +
+        '<button class="btn btn-danger" onclick="Frais.supprimerConsommable(\'' + Utils.escapeHtml(String(inter.id)) + '\', \'' + Utils.escapeHtml(String(c.id)) + '\')">' +
+          '\uD83D\uDDD1\uFE0F Supprimer' +
+        '</button>' +
+      '</div>';
 
     document.getElementById('fraisConsommableDetailModal').classList.add('active');
   },
@@ -1156,31 +1476,33 @@ const Frais = {
   },
 
   openConsommableEditModal(interventionId, consoId) {
-    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
-    const inter = inters.find(i => String(i.id) === String(interventionId));
-    if (!inter || !Array.isArray(inter.fraisConsommables)) return;
-    const c = inter.fraisConsommables.find(x => String(x.id) === String(consoId));
-    if (!c) return;
+    const found = this._findConso(interventionId, consoId);
+    if (!found) return;
+    const inter = found.inter;
+    const c = found.c;
+    const mod = this._modeleConso(c);
 
     document.getElementById('fraisConsoEditInterId').value = inter.id;
     document.getElementById('fraisConsoEditConsoId').value = c.id;
     document.getElementById('fraisConsoEditNom').value = c.nom || c.typeChoisi || '';
-    document.getElementById('fraisConsoEditMontant').value = (c.montant !== undefined && c.montant !== null) ? c.montant : '';
+    document.getElementById('fraisConsoEditMontant').value = mod.legacy && c.payeur === 'asso'
+      ? mod.refacMontant
+      : ((c.montant !== undefined && c.montant !== null) ? c.montant : '');
     document.getElementById('fraisConsoEditFournisseur').value = c.fournisseur || '';
 
     const selBenev = document.getElementById('fraisConsoEditBenevole');
     if (selBenev && typeof Storage !== 'undefined' && Storage.getAdherents) {
       const benevoles = Storage.getAdherents()
-        .filter(a => a.type === 'Bénévole' || (a.type === 'Adhérent bénéficiaire' && a.aussiBenevole))
-        .map(a => `${a.prenom} ${a.nom}`.trim())
+        .filter(a => a.type === 'B\u00e9n\u00e9vole' || (a.type === 'Adh\u00e9rent b\u00e9n\u00e9ficiaire' && a.aussiBenevole))
+        .map(a => ((a.prenom || '') + ' ' + (a.nom || '')).trim())
         .sort((a, b) => a.localeCompare(b));
 
-      selBenev.innerHTML = benevoles.map(nom => `<option value="${Utils.escapeHtml(nom)}"${nom === (c.benevoleNom || '') ? ' selected' : ''}>${Utils.escapeHtml(nom)}</option>`).join('');
+      selBenev.innerHTML = benevoles.map(nom => '<option value="' + Utils.escapeHtml(nom) + '"' + (nom === (c.benevoleNom || '') ? ' selected' : '') + '>' + Utils.escapeHtml(nom) + '</option>').join('');
     }
 
     const payeurSel = document.getElementById('fraisConsoEditPayeur');
     if (payeurSel) {
-      payeurSel.value = c.payeur === 'asso' ? 'asso' : 'benevole';
+      payeurSel.value = mod.source === 'benevole' ? 'benevole' : 'asso';
       this.togglePayeurEditConsommable(payeurSel.value);
     }
 
@@ -1204,123 +1526,188 @@ const Frais = {
     const interId = document.getElementById('fraisConsoEditInterId').value;
     const consoId = document.getElementById('fraisConsoEditConsoId').value;
     const nom = document.getElementById('fraisConsoEditNom').value.trim();
-    const montant = parseFloat(document.getElementById('fraisConsoEditMontant').value) || 0;
+    const montantSaisi = parseFloat(document.getElementById('fraisConsoEditMontant').value) || 0;
     const fournisseur = document.getElementById('fraisConsoEditFournisseur').value.trim();
     const payeur = document.getElementById('fraisConsoEditPayeur').value;
     const selBenev = document.getElementById('fraisConsoEditBenevole');
     const benevoleNom = (payeur === 'benevole' && selBenev) ? selBenev.value : '';
 
-    if (!nom) { alert('Précisez le nom de l\'article.'); return; }
-    if (montant < 0) { alert('Le montant ne peut pas être négatif.'); return; }
+    if (!nom) { alert('Pr\u00e9cisez le nom de l\'article.'); return; }
+    if (montantSaisi < 0) { alert('Le montant ne peut pas \u00eatre n\u00e9gatif.'); return; }
 
-    const inters = Storage.getInterventions();
-    const idxInter = inters.findIndex(i => String(i.id) === String(interId));
-    if (idxInter === -1) { alert('Intervention introuvable.'); return; }
+    const found = this._findConso(interId, consoId);
+    if (!found) { alert('Intervention ou consommable introuvable.'); return; }
 
-    const inter = inters[idxInter];
-    if (!Array.isArray(inter.fraisConsommables)) return;
-    const idxConso = inter.fraisConsommables.findIndex(c => String(c.id) === String(consoId));
-    if (idxConso === -1) { alert('Consommable introuvable.'); return; }
+    const inters = found.inters;
+    const inter = found.inter;
+    const c = found.c;
 
-    const c = inter.fraisConsommables[idxConso];
+    this._migrerLigneLegacy(c);
+
+    const fluxAvant = this._flux(c);
+    const fluxFaits = fluxAvant.filter(fl => fl.fait);
+    const oldIsBenevole = c.source === 'benevole';
+    const newIsBenevole = payeur === 'benevole';
+
+    if (fluxFaits.length > 0) {
+      if (oldIsBenevole !== newIsBenevole) {
+        alert('Impossible de changer la prise en charge car une \u00e9criture comptable est d\u00e9j\u00e0 valid\u00e9e. Annulez d\'abord le r\u00e8glement en compta.');
+        return;
+      }
+      if (montantSaisi <= 0) {
+        alert('Impossible de mettre le montant \u00e0 0 car une \u00e9criture comptable est d\u00e9j\u00e0 valid\u00e9e. Annulez d\'abord le r\u00e8glement en compta.');
+        return;
+      }
+    }
+
     c.nom = nom;
-    c.montant = montant;
     c.fournisseur = fournisseur;
     c.payeur = payeur;
     c.benevoleNom = benevoleNom;
 
-    // Si une pièce compta existe déjà, mettre à jour le montant et le tiers dans la compta
-    if (c.comptaPiece && typeof Storage !== 'undefined' && Storage.getEntries) {
-      const entries = Storage.getEntries();
-      const idxEntry = entries.findIndex(e => e.piece === c.comptaPiece);
-      if (idxEntry !== -1) {
-        entries[idxEntry].total = montant;
-        if (entries[idxEntry].items && entries[idxEntry].items[0]) {
-          entries[idxEntry].items[0].name = '🧰 ' + nom + (fournisseur ? ' (' + fournisseur + ')' : '');
-          entries[idxEntry].items[0].amount = montant;
-        }
-        if (payeur === 'benevole') {
-          entries[idxEntry].tiers = benevoleNom || 'Bénévole';
-        } else {
-          entries[idxEntry].tiers = inter.demandeur || 'Association';
-        }
-        Storage.saveEntries(entries);
-        if (typeof Compta !== 'undefined' && Compta.render) Compta.render();
+    if (newIsBenevole) {
+      c.source = 'benevole';
+      c.montant = montantSaisi;
+      if (c.refacMode === 'reference') {
+        c.refacMontant = montantSaisi;
       }
+    } else {
+      if (c.source === 'benevole') {
+        c.source = 'stock';
+      }
+      if (c.source === 'achat_asso') {
+        c.montant = montantSaisi;
+        if (c.refacMode === 'reference') {
+          c.refacMontant = montantSaisi;
+        }
+      } else {
+        c.source = 'stock';
+        c.montant = 0;
+        if (montantSaisi > 0) {
+          if (!c.refacMode || c.refacMode === 'non') c.refacMode = 'reference';
+          c.refacMontant = montantSaisi;
+        } else {
+          c.refacMode = 'non';
+          c.refacMontant = 0;
+        }
+      }
+    }
+
+    const libArticle = nom + (fournisseur ? ' (' + fournisseur + ')' : '');
+    const entries = this._lireEntries();
+    let comptaModifiee = false;
+
+    this._flux(c).filter(fl => fl.fait).forEach(fl => {
+      const idxEntry = this._indexEcriture(entries, fl.id, fl.piece);
+      if (idxEntry === -1) return;
+      const e = entries[idxEntry];
+      e.total = fl.montant;
+      if (Array.isArray(e.items) && e.items[0]) {
+        e.items[0].amount = fl.montant;
+        if (fl.type === 'remb_benevole') {
+          e.items[0].name = '\uD83E\uDDF0 ' + libArticle;
+        } else if (fl.type === 'achat_asso') {
+          e.items[0].name = '\uD83E\uDDF0 Achat consommable : ' + libArticle;
+        } else {
+          e.items[0].name = '\uD83E\uDDF0 Fourniture mat\u00e9riel / consommable : ' + libArticle;
+        }
+      }
+      if (fl.type === 'remb_benevole') {
+        e.tiers = benevoleNom || 'B\u00e9n\u00e9vole';
+      } else if (fl.type === 'achat_asso') {
+        e.tiers = fournisseur || 'Fournisseur';
+      } else {
+        e.tiers = inter.demandeur || 'Association';
+      }
+      comptaModifiee = true;
+    });
+
+    if (comptaModifiee) {
+      this._ecrireEntries(entries);
     }
 
     Storage.saveInterventions(inters);
     this.closeConsommableEditModal();
-    this.render();
-    if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
-    BricoBol.updateStorageInfo();
+    this._rafraichirApresConso(true);
 
-    alert('✅ Consommable mis à jour avec succès.');
+    alert('\u2705 Consommable mis \u00e0 jour avec succ\u00e8s.');
   },
 
-  annulerRembourseConsommable(interventionId, consoId) {
-    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
-    const inter = inters.find(i => String(i.id) === String(interventionId));
-    if (!inter || !Array.isArray(inter.fraisConsommables)) return;
-    const c = inter.fraisConsommables.find(x => String(x.id) === String(consoId));
-    if (!c) return;
+  annulerRembourseConsommable(interventionId, consoId, fluxType) {
+    const found = this._findConso(interventionId, consoId);
+    if (!found) return;
+    const inters = found.inters;
+    const c = found.c;
 
-    const pieceMsg = c.comptaPiece ? `\n\n💰 L'écriture comptable ${c.comptaPiece} sera également supprimée du grand livre.` : '';
-    if (!confirm(`Annuler le règlement de "${c.nom || c.typeChoisi}" (${(c.montant || 0).toFixed(2)} €) ?${pieceMsg}\n\nL'article repassera en attente de validation.`)) return;
+    this._migrerLigneLegacy(c);
 
-    if (c.comptaPiece && typeof Storage !== 'undefined' && Storage.getEntries) {
-      const entries = Storage.getEntries().filter(e => e.piece !== c.comptaPiece);
-      Storage.saveEntries(entries);
-      if (typeof Compta !== 'undefined' && Compta.render) Compta.render();
+    const flux = this._flux(c);
+    const fl = fluxType ? flux.find(x => x.type === fluxType) : flux.find(x => x.fait);
+    if (!fl || !fl.fait) return;
+
+    const pieceMsg = fl.piece ? '\n\n\uD83D\uDCB0 L\'\u00e9criture comptable ' + fl.piece + ' sera \u00e9galement supprim\u00e9e du grand livre.' : '';
+    if (!confirm('Annuler cette validation pour "' + (c.nom || c.typeChoisi || 'Article') + '" (' + (fl.montant || 0).toFixed(2) + ' \u20ac) ?' + pieceMsg + '\n\nL\'op\u00e9ration repassera en attente.')) return;
+
+    const entries = this._lireEntries();
+    const idxEntry = this._indexEcriture(entries, fl.id, fl.piece);
+    if (idxEntry !== -1) {
+      entries.splice(idxEntry, 1);
+      this._ecrireEntries(entries);
     }
 
-    c.rembourse = false;
-    c.dateRemboursement = '';
-    c.modeRemboursement = '';
-    c.comptaPiece = '';
-    c.noteRemboursement = '';
+    this._majFluxLigne(c, fl.type, {
+      fait: false,
+      date: '',
+      mode: '',
+      piece: '',
+      id: '',
+      note: ''
+    });
 
     Storage.saveInterventions(inters);
     this.closeConsommableDetail();
-    this.render();
-    if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
-    BricoBol.updateStorageInfo();
+    this._rafraichirApresConso(true);
 
-    alert('✅ Règlement annulé. L\'article est de nouveau en attente dans Bénévoles & Frais.');
+    alert('\u2705 Validation annul\u00e9e. L\'article est de nouveau en attente dans B\u00e9n\u00e9voles & Frais.');
   },
 
   supprimerConsommable(interventionId, consoId) {
-    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
-    const inter = inters.find(i => String(i.id) === String(interventionId));
-    if (!inter || !Array.isArray(inter.fraisConsommables)) return;
-    const c = inter.fraisConsommables.find(x => String(x.id) === String(consoId));
-    if (!c) return;
+    const found = this._findConso(interventionId, consoId);
+    if (!found) return;
+    const inters = found.inters;
+    const inter = found.inter;
+    const c = found.c;
 
-    const pieceMsg = c.comptaPiece ? `\n\n⚠️ L'écriture comptable liée (${c.comptaPiece}) sera aussi retirée de la compta.` : '';
-    if (!confirm(`Supprimer définitivement l'article "${c.nom || c.typeChoisi}" (${(c.montant || 0).toFixed(2)} €) de l'intervention ${inter.numero} ?${pieceMsg}`)) return;
+    const flux = this._flux(c);
+    const pieces = flux.map(fl => fl.piece).filter(Boolean);
+    const pieceMsg = pieces.length > 0
+      ? '\n\n\u26A0\uFE0F Les \u00e9critures comptables li\u00e9es (' + pieces.join(', ') + ') seront aussi retir\u00e9es de la compta.'
+      : '';
+    const refMontant = flux.length > 0 ? flux[0].montant : (parseFloat(c.montant) || 0);
+    if (!confirm('Supprimer d\u00e9finitivement l\'article "' + (c.nom || c.typeChoisi || 'Article') + '" (' + refMontant.toFixed(2) + ' \u20ac) de l\'intervention ' + (inter.numero || '') + ' ?' + pieceMsg)) return;
 
-    if (c.comptaPiece && typeof Storage !== 'undefined' && Storage.getEntries) {
-      const entries = Storage.getEntries().filter(e => e.piece !== c.comptaPiece);
-      Storage.saveEntries(entries);
-      if (typeof Compta !== 'undefined' && Compta.render) Compta.render();
+    const entries = this._lireEntries();
+    let changed = false;
+    flux.forEach(fl => {
+      if (!fl.id && !fl.piece) return;
+      const idxEntry = this._indexEcriture(entries, fl.id, fl.piece);
+      if (idxEntry !== -1) {
+        entries.splice(idxEntry, 1);
+        changed = true;
+      }
+    });
+    if (changed) {
+      this._ecrireEntries(entries);
     }
 
     inter.fraisConsommables = inter.fraisConsommables.filter(x => String(x.id) !== String(consoId));
 
     Storage.saveInterventions(inters);
     this.closeConsommableDetail();
-    this.render();
-    if (typeof Interventions !== 'undefined' && Interventions.render) Interventions.render();
-    if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
-    BricoBol.updateStorageInfo();
+    this._rafraichirApresConso(true);
 
-    alert('✅ Consommable supprimé.');
+    alert('\u2705 Consommable supprim\u00e9.');
   },
-
-  // ============================================================
-  // FICHE DÉPLACEMENT (CORRECTION BUG _propVeh INCLUSE)
-  // ============================================================
-
   openDetail(id) {
     const f = this.getAll().find(x => x.id === id);
     if (!f) return;
@@ -1791,6 +2178,7 @@ const Frais = {
             <form onsubmit="Frais.confirmerRembourseConsommable(event)">
               <input type="hidden" id="fraisConsoRembInterId">
               <input type="hidden" id="fraisConsoRembConsoId">
+              <input type="hidden" id="fraisConsoRembFlux">
 
               <div style="background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:14px;margin-bottom:16px;">
                 <div style="font-size:.78rem;color:var(--text-light);" id="fraisConsoRembSousTitre">Règlement consommables</div>
