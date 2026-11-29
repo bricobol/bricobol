@@ -1,5 +1,13 @@
 # Historique des changements
 
+- **29/11/2026** : Consommables, dons et listes (SW v82, branche main, publie)
+  - Missions : tri par onglet ; modales Fait et Valider avec heures debut/fin, vehicule proprietaire, don automatique, bloc consommables commun
+  - Parametres : liste de consommables (categories, articles, prix, mode de refacturation reference/libre/non), forfait petites fournitures (boutons rapides)
+  - Frais : onglet Consommables par operations (remboursement benevole, achat asso, recu adherent), achat de stock, ajout manuel, ecritures compta liees par ID, pieces DEP/REC = max+1, tri, filtre par mois, totaux mensuels, pagination
+  - Dons : versements lies aux ecritures par comptaId, synchro modification/suppression
+  - Supabase : colonne interventions.frais_consommables (JSONB) ajoutee
+  - Utils : tri commun (getTri/trierListe/triSelectHTML), pagination, mois
+
 - **31/10/2026** : Compteur INT stable (int_counter)
   - Fichiers : storage.js, module-interventions.js, sw.js
   - Chargement de int_counter depuis Supabase et localStorage
@@ -15,11 +23,42 @@
 
 # Contexte projet BricoBol
 
-Dernière mise à jour : 31/10/2026 (Compteur INT stable)
+Dernière mise à jour : 29/11/2026 (Consommables, dons, listes - SW v82)
 
 ## 🚨 CHANGEMENT MAJEUR — 23/09/2026
 
 Le projet N'EST PLUS MONOLITHIQUE. Découpé en modules séparés.
+
+## ETAT AU 29/11/2026 (a lire en premier)
+
+Les sections « Session du 14/11 » plus bas sont HISTORIQUES et en partie obsoletes.
+
+### Fait et publie (main, SW v82)
+- Voir l'historique en haut du fichier.
+- Decisions : don saisi dans Valider/Fait = ligne creee automatiquement dans Dons (modifiable) + recette compta ; consommables par ligne : source (stock / achat asso / avance benevole), refacturation (reference / libre / non), forfait petites fournitures ; utilisation du stock = aucune ecriture, achat de stock = depense, remboursement adherent = recette « Recu ».
+- Interventions : affichage par date (pas de renumerotation). Numeros INT = identifiants stables, jamais modifies.
+
+### Reste a faire
+1. Numeros provisoires DEM-xxx puis INT-xxx a la planification (idee validee, non codee).
+2. Pagination / mois / tri dans Missions, Dons, Compta, Documents (outils dans utils.js ; deja fait : Interventions et Frais).
+3. Doublons de numeros en base : interventions INT-007, INT-041, INT-042 (2 chacun) ; deplacements DEP-007 (x2), DEP-015 (x3), DEP-019 (x4), DEP-021 (x2). Pas de don/compta lies aux INT doublons ; DEP-007 et DEP-011 referencent INT-007 / INT-042. A traiter plus tard.
+4. Dashboard : bandeau achats a rembourser / remboursements en attente (non fait).
+5. Dons : numero DON-xxx partage le compteur des adherents (ADH) ; pieces REC dans Compta a harmoniser.
+6. VS Code affiche 72 problemes (cause non identifiee ; node --check OK).
+7. Export documents Pole Emploi, badge cotisation, recap heures benevoles (anciens points).
+
+### Methode de travail (PC, terminal VSCodium)
+- Une branche par chantier, commits locaux, merge --ff-only dans main puis git push par l'utilisateur.
+- Modifications par scripts PowerShell 5 (ASCII pur) : ancres uniques verifiees avant ecriture, .bak, node --check, retour arriere, resultat via | clip. Les ancres ne doivent JAMAIS contenir d'accent/emoji.
+- Generation lourde deleguee a Gemini/DeepSeek avec fichiers joints (prompts dans prompt-*.txt).
+- Ne jamais laisser deux agents editer les memes fichiers en parallele ; dans VS Code choisir « Reload from disk », jamais « Save agent version ».
+- Test local : serveur-local.ps1 (http://localhost:8000, sans cache) ; l'appli installee = version en ligne.
+- sw.js : incrementer bricobol-vN a chaque commit (auto dans la commande de commit).
+
+### Pieges
+- Supabase : toute nouvelle propriete d'un objet doit avoir son mapping dans storage.js ET sa colonne en base, sinon l'upsert echoue.
+- Les numeros de piece compta se calculent par max+1 (Frais._prochainePiece), jamais par comptage.
+- Fichiers temporaires non suivis : _diff_missions.txt, _etat_git.txt, _verif.txt, prompt-*.txt, server.js.
 
 ## C'EST QUOI CE PROJET
 
