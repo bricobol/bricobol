@@ -337,12 +337,18 @@ const Frais = {
     }
 
     const btnNouveau = document.getElementById('fraisBtnNouveauDeplacement');
+    const btnAchatStock = document.getElementById('fraisBtnAchatStock');
+    const btnAjoutConso = document.getElementById('fraisBtnAjoutConso');
 
     if (this._sousOnglet === 'consommables') {
       if (btnNouveau) btnNouveau.style.display = 'none';
+      if (btnAchatStock) btnAchatStock.style.display = 'inline-block';
+      if (btnAjoutConso) btnAjoutConso.style.display = 'inline-block';
       this._renderSousOngletConsommables(container, tousConsos);
     } else {
       if (btnNouveau) btnNouveau.style.display = 'inline-block';
+      if (btnAchatStock) btnAchatStock.style.display = 'none';
+      if (btnAjoutConso) btnAjoutConso.style.display = 'none';
       this._renderSousOngletDeplacements(container);
     }
   },
@@ -1708,6 +1714,378 @@ const Frais = {
 
     alert('\u2705 Consommable supprim\u00e9.');
   },
+  // ============================================================
+  // ACHAT DE STOCK & AJOUT MANUEL D'UN CONSOMMABLE (LOT 2)
+  // ============================================================
+
+  openAchatStockModal() {
+    const m = document.getElementById('fraisAchatStockModal');
+    if (!m) return;
+    const f = document.getElementById('fraisAchatStockForm');
+    if (f) f.reset();
+    const elDate = document.getElementById('fraisAchatStockDate');
+    if (elDate) elDate.value = Utils.todayISO();
+    const elMode = document.getElementById('fraisAchatStockMode');
+    if (elMode) elMode.value = 'CB';
+    m.classList.add('active');
+  },
+
+  closeAchatStockModal() {
+    const m = document.getElementById('fraisAchatStockModal');
+    if (m) m.classList.remove('active');
+  },
+
+  confirmerAchatStock(event) {
+    event.preventDefault();
+    const date = (document.getElementById('fraisAchatStockDate') ? document.getElementById('fraisAchatStockDate').value : '') || Utils.todayISO();
+    const fournisseur = (document.getElementById('fraisAchatStockFournisseur') ? document.getElementById('fraisAchatStockFournisseur').value : '').trim();
+    const designation = (document.getElementById('fraisAchatStockDesignation') ? document.getElementById('fraisAchatStockDesignation').value : '').trim();
+    const montant = parseFloat(document.getElementById('fraisAchatStockMontant') ? document.getElementById('fraisAchatStockMontant').value : '0') || 0;
+    const mode = (document.getElementById('fraisAchatStockMode') ? document.getElementById('fraisAchatStockMode').value : '') || 'CB';
+    const note = (document.getElementById('fraisAchatStockNote') ? document.getElementById('fraisAchatStockNote').value : '').trim();
+
+    if (!fournisseur) {
+      alert('Veuillez renseigner le fournisseur.');
+      return;
+    }
+    if (!designation) {
+      alert('Veuillez renseigner la d\u00e9signation de l\'achat.');
+      return;
+    }
+    if (montant <= 0) {
+      alert('Le montant doit \u00eatre sup\u00e9rieur \u00e0 0.');
+      return;
+    }
+
+    const entries = this._lireEntries();
+    const piece = this._prochainePiece(entries, 'DEP');
+    const comptaId = Date.now() + Math.random();
+
+    const entry = {
+      id: comptaId,
+      type: 'depense',
+      date: date,
+      piece: piece,
+      yapla: '-',
+      tiers: fournisseur,
+      intervention: 'Aucune',
+      paiement: mode,
+      items: [{
+        name: 'Achat stock : ' + designation,
+        amount: montant,
+        category: 'variable'
+      }],
+      total: montant,
+      source: 'consommable-stock',
+      notes: note || ('Achat de stock chez ' + fournisseur)
+    };
+
+    entries.push(entry);
+    this._ecrireEntries(entries);
+
+    this.closeAchatStockModal();
+    this._rafraichirApresConso(false);
+
+    alert('\u2705 Achat de stock enregistr\u00e9 en comptabilit\u00e9.\n\n\uD83D\uDCB6 ' + montant.toFixed(2) + ' \u20ac \u2014 ' + mode + '\n\uD83D\uDCB0 Pi\u00e8ce comptable : ' + piece);
+  },
+
+  _catalogueConsommables() {
+    const p = (typeof Parametres !== 'undefined' && Parametres.getParam)
+      ? Parametres.getParam()
+      : ((typeof Storage !== 'undefined' && Storage.getParametres) ? Storage.getParametres() : {});
+    const rawCat = p && p.consommables ? p.consommables : [];
+    const items = [];
+    if (Array.isArray(rawCat)) {
+      rawCat.forEach(entry => {
+        if (typeof entry === 'string') {
+          const v = entry.trim();
+          if (v) items.push({ categorie: '', nom: v, prix: 0 });
+        } else if (entry && typeof entry === 'object') {
+          if (Array.isArray(entry.articles) || Array.isArray(entry.items)) {
+            const catNom = (entry.categorie || entry.nom || entry.label || '').trim();
+            const sub = entry.articles || entry.items;
+            sub.forEach(art => {
+              if (typeof art === 'string') {
+                const n = art.trim();
+                if (n) items.push({ categorie: catNom, nom: n, prix: 0 });
+              } else if (art && typeof art === 'object') {
+                const n = (art.nom || art.label || art.name || '').trim();
+                const px = parseFloat(art.prix || art.prixUnit || art.tarif || art.montant) || 0;
+                if (n) items.push({ categorie: catNom, nom: n, prix: px });
+              }
+            });
+          } else {
+            const n = (entry.nom || entry.label || entry.name || '').trim();
+            const catNom = (entry.categorie || entry.type || '').trim();
+            const px = parseFloat(entry.prix || entry.prixUnit || entry.tarif || entry.montant) || 0;
+            if (n) items.push({ categorie: catNom, nom: n, prix: px });
+          }
+        }
+      });
+    } else if (rawCat && typeof rawCat === 'object') {
+      Object.keys(rawCat).forEach(catKey => {
+        const arr = rawCat[catKey];
+        if (Array.isArray(arr)) {
+          arr.forEach(art => {
+            if (typeof art === 'string') {
+              const n = art.trim();
+              if (n) items.push({ categorie: catKey, nom: n, prix: 0 });
+            } else if (art && typeof art === 'object') {
+              const n = (art.nom || art.label || art.name || '').trim();
+              const px = parseFloat(art.prix || art.prixUnit || art.tarif || art.montant) || 0;
+              if (n) items.push({ categorie: catKey, nom: n, prix: px });
+            }
+          });
+        }
+      });
+    }
+    return items;
+  },
+
+  openAjoutConsommableModal() {
+    const m = document.getElementById('fraisAjoutConsoModal');
+    if (!m) return;
+    const form = document.getElementById('fraisAjoutConsoForm');
+    if (form) form.reset();
+
+    // 1) Liste des interventions triees par date decroissante
+    const selInter = document.getElementById('fraisAjoutConsoInterId');
+    if (selInter) {
+      const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions().slice() : [];
+      inters.sort((a, b) => {
+        const da = a.dateRealisee || a.datePrevue || a.dateCreation || '';
+        const db = b.dateRealisee || b.datePrevue || b.dateCreation || '';
+        return String(db).localeCompare(String(da));
+      });
+      if (inters.length === 0) {
+        selInter.innerHTML = '<option value="">Aucune intervention disponible</option>';
+      } else {
+        selInter.innerHTML = inters.map(i => {
+          const dIso = i.dateRealisee || i.datePrevue || i.dateCreation || '';
+          const dAff = dIso ? Utils.formatDate(dIso) : 'Sans date';
+          const lbl = (i.numero || 'INT') + ' - ' + (i.demandeur || 'Demandeur') + ' - ' + dAff;
+          return '<option value="' + Utils.escapeHtml(String(i.id)) + '">' + Utils.escapeHtml(lbl) + '</option>';
+        }).join('');
+      }
+    }
+
+    // 2) Catalogue d'articles depuis Parametres.getParam().consommables
+    const selCat = document.getElementById('fraisAjoutConsoArticleSelect');
+    const catalogue = this._catalogueConsommables();
+    if (selCat) {
+      let opts = '<option value="__libre__">-- Saisie libre ci-dessous --</option>';
+      const groupes = {};
+      const sansGroupe = [];
+      catalogue.forEach((it, idx) => {
+        const val = String(idx);
+        const labelArt = it.nom + (it.prix > 0 ? ' (' + it.prix.toFixed(2) + ' \u20ac)' : '');
+        const optHtml = '<option value="' + val + '" data-nom="' + Utils.escapeHtml(it.nom) + '" data-cat="' + Utils.escapeHtml(it.categorie) + '" data-prix="' + it.prix + '">' + Utils.escapeHtml(labelArt) + '</option>';
+        if (it.categorie) {
+          if (!groupes[it.categorie]) groupes[it.categorie] = [];
+          groupes[it.categorie].push(optHtml);
+        } else {
+          sansGroupe.push(optHtml);
+        }
+      });
+      opts += sansGroupe.join('');
+      Object.keys(groupes).forEach(g => {
+        opts += '<optgroup label="' + Utils.escapeHtml(g) + '">' + groupes[g].join('') + '</optgroup>';
+      });
+      selCat.innerHTML = opts;
+      selCat.value = '__libre__';
+    }
+
+    // 3) Liste des benevoles
+    const selBenev = document.getElementById('fraisAjoutConsoBenevole');
+    if (selBenev && typeof Storage !== 'undefined' && Storage.getAdherents) {
+      const benevoles = Storage.getAdherents()
+        .filter(a => a.type === 'B\u00e9n\u00e9vole' || (a.type === 'Adh\u00e9rent b\u00e9n\u00e9ficiaire' && a.aussiBenevole))
+        .map(a => ((a.prenom || '') + ' ' + (a.nom || '')).trim())
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b));
+      selBenev.innerHTML = benevoles.length > 0
+        ? benevoles.map(nom => '<option value="' + Utils.escapeHtml(nom) + '">' + Utils.escapeHtml(nom) + '</option>').join('')
+        : '<option value="">Aucun b\u00e9n\u00e9vole enregistr\u00e9</option>';
+    }
+
+    const elQte = document.getElementById('fraisAjoutConsoQuantite');
+    if (elQte) elQte.value = '1';
+    const elMontant = document.getElementById('fraisAjoutConsoMontant');
+    if (elMontant) elMontant.value = '0';
+    const elSource = document.getElementById('fraisAjoutConsoSource');
+    if (elSource) elSource.value = 'benevole';
+    const elRefacMode = document.getElementById('fraisAjoutConsoRefacMode');
+    if (elRefacMode) elRefacMode.value = 'reference';
+
+    this.onAjoutConsoSourceChange();
+    this.onAjoutConsoRefacChange();
+    m.classList.add('active');
+  },
+
+  closeAjoutConsommableModal() {
+    const m = document.getElementById('fraisAjoutConsoModal');
+    if (m) m.classList.remove('active');
+  },
+
+  onAjoutConsoArticleSelect() {
+    const sel = document.getElementById('fraisAjoutConsoArticleSelect');
+    if (!sel) return;
+    const opt = sel.options[sel.selectedIndex];
+    const elNom = document.getElementById('fraisAjoutConsoNom');
+    const elCat = document.getElementById('fraisAjoutConsoCategorie');
+    const elQte = document.getElementById('fraisAjoutConsoQuantite');
+    const elMontant = document.getElementById('fraisAjoutConsoMontant');
+    if (!opt || sel.value === '__libre__') {
+      if (elCat) elCat.value = '';
+      return;
+    }
+    const nom = opt.getAttribute('data-nom') || '';
+    const cat = opt.getAttribute('data-cat') || '';
+    const prix = parseFloat(opt.getAttribute('data-prix') || '0') || 0;
+    const qte = parseFloat(elQte ? elQte.value : '1') || 1;
+    if (elNom) elNom.value = nom;
+    if (elCat) elCat.value = cat;
+    if (prix > 0 && elMontant) {
+      elMontant.value = (prix * qte).toFixed(2);
+    }
+    this.onAjoutConsoRefacChange();
+  },
+
+  onAjoutConsoSourceChange() {
+    const src = document.getElementById('fraisAjoutConsoSource') ? document.getElementById('fraisAjoutConsoSource').value : 'benevole';
+    const divBenev = document.getElementById('fraisAjoutConsoBenevoleGroup');
+    if (divBenev) {
+      divBenev.style.display = (src === 'benevole') ? 'block' : 'none';
+    }
+    const lblMontant = document.getElementById('fraisAjoutConsoMontantLabel');
+    if (lblMontant) {
+      if (src === 'stock') {
+        lblMontant.textContent = 'Valeur r\u00e9f\u00e9rence stock (\u20ac)';
+      } else if (src === 'achat_asso') {
+        lblMontant.textContent = 'Montant achat association (\u20ac) *';
+      } else {
+        lblMontant.textContent = 'Montant avanc\u00e9 par le b\u00e9n\u00e9vole (\u20ac) *';
+      }
+    }
+    this.onAjoutConsoRefacChange();
+  },
+
+  onAjoutConsoRefacChange() {
+    const mode = document.getElementById('fraisAjoutConsoRefacMode') ? document.getElementById('fraisAjoutConsoRefacMode').value : 'non';
+    const montantBase = parseFloat(document.getElementById('fraisAjoutConsoMontant') ? document.getElementById('fraisAjoutConsoMontant').value : '0') || 0;
+    const divRefacVal = document.getElementById('fraisAjoutConsoRefacMontantGroup');
+    const elRefacMontant = document.getElementById('fraisAjoutConsoRefacMontant');
+    if (divRefacVal) {
+      divRefacVal.style.display = (mode === 'non') ? 'none' : 'block';
+    }
+    if (elRefacMontant) {
+      if (mode === 'reference') {
+        elRefacMontant.value = montantBase.toFixed(2);
+        elRefacMontant.readOnly = true;
+        elRefacMontant.style.background = 'var(--bg)';
+      } else if (mode === 'libre') {
+        elRefacMontant.readOnly = false;
+        elRefacMontant.style.background = '#fff';
+      } else {
+        elRefacMontant.value = '0';
+      }
+    }
+  },
+
+  confirmerAjoutConsommable(event) {
+    event.preventDefault();
+    const interId = document.getElementById('fraisAjoutConsoInterId') ? document.getElementById('fraisAjoutConsoInterId').value : '';
+    const selCat = document.getElementById('fraisAjoutConsoArticleSelect');
+    const nomSaisi = (document.getElementById('fraisAjoutConsoNom') ? document.getElementById('fraisAjoutConsoNom').value : '').trim();
+    const categorie = (document.getElementById('fraisAjoutConsoCategorie') ? document.getElementById('fraisAjoutConsoCategorie').value : '').trim();
+    const quantite = parseFloat(document.getElementById('fraisAjoutConsoQuantite') ? document.getElementById('fraisAjoutConsoQuantite').value : '1') || 1;
+    const montantSaisi = parseFloat(document.getElementById('fraisAjoutConsoMontant') ? document.getElementById('fraisAjoutConsoMontant').value : '0') || 0;
+    const fournisseur = (document.getElementById('fraisAjoutConsoFournisseur') ? document.getElementById('fraisAjoutConsoFournisseur').value : '').trim();
+    const source = (document.getElementById('fraisAjoutConsoSource') ? document.getElementById('fraisAjoutConsoSource').value : '') || 'benevole';
+    const selBenev = document.getElementById('fraisAjoutConsoBenevole');
+    const benevoleNom = (source === 'benevole' && selBenev) ? selBenev.value : '';
+    const refacMode = (document.getElementById('fraisAjoutConsoRefacMode') ? document.getElementById('fraisAjoutConsoRefacMode').value : '') || 'non';
+    const refacMontantSaisi = parseFloat(document.getElementById('fraisAjoutConsoRefacMontant') ? document.getElementById('fraisAjoutConsoRefacMontant').value : '0') || 0;
+
+    if (!interId) {
+      alert('Veuillez s\u00e9lectionner une intervention.');
+      return;
+    }
+    if (!nomSaisi) {
+      alert('Veuillez pr\u00e9ciser la d\u00e9signation de l\'article.');
+      return;
+    }
+    if (quantite <= 0) {
+      alert('La quantit\u00e9 doit \u00eatre sup\u00e9rieure \u00e0 0.');
+      return;
+    }
+    if (montantSaisi < 0 || refacMontantSaisi < 0) {
+      alert('Les montants ne peuvent pas \u00eatre n\u00e9gatifs.');
+      return;
+    }
+    if (source === 'benevole' && !benevoleNom) {
+      alert('Veuillez s\u00e9lectionner le b\u00e9n\u00e9vole qui a avanc\u00e9 les frais.');
+      return;
+    }
+
+    const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
+    const idxInter = inters.findIndex(i => String(i.id) === String(interId));
+    if (idxInter === -1) {
+      alert('Intervention introuvable.');
+      return;
+    }
+
+    const inter = inters[idxInter];
+    if (!Array.isArray(inter.fraisConsommables)) {
+      inter.fraisConsommables = [];
+    }
+
+    const typeChoisi = (selCat && selCat.value !== '__libre__' && selCat.options[selCat.selectedIndex])
+      ? (selCat.options[selCat.selectedIndex].getAttribute('data-nom') || nomSaisi)
+      : nomSaisi;
+
+    const montantLigne = (source === 'stock') ? 0 : montantSaisi;
+    const refacMontantFinal = (refacMode === 'non')
+      ? 0
+      : ((refacMode === 'reference') ? montantSaisi : refacMontantSaisi);
+    const basePrix = montantLigne > 0 ? montantLigne : refacMontantFinal;
+    const prixUnit = quantite > 0 ? Math.round((basePrix / quantite) * 100) / 100 : 0;
+
+    const ligne = {
+      id: Date.now() + Math.random(),
+      nom: nomSaisi,
+      typeChoisi: typeChoisi,
+      categorie: categorie,
+      quantite: quantite,
+      prixUnit: prixUnit,
+      montant: montantLigne,
+      fournisseur: fournisseur,
+      source: source,
+      payeur: (source === 'benevole') ? 'benevole' : 'asso',
+      benevoleNom: benevoleNom,
+      refacMode: refacMode,
+      refacMontant: refacMontantFinal,
+      rembourse: false,
+      dateRemboursement: '',
+      modeRemboursement: '',
+      comptaPiece: '',
+      comptaId: '',
+      refacRecu: false,
+      refacDate: '',
+      refacPaiement: '',
+      refacComptaPiece: '',
+      refacComptaId: '',
+      refacNote: ''
+    };
+
+    inter.fraisConsommables.push(ligne);
+    Storage.saveInterventions(inters);
+
+    this.closeAjoutConsommableModal();
+    this._rafraichirApresConso(true);
+
+    alert('\u2705 Consommable ajout\u00e9 \u00e0 l\'intervention ' + (inter.numero || '') + '.');
+  },
   openDetail(id) {
     const f = this.getAll().find(x => x.id === id);
     if (!f) return;
@@ -1963,6 +2341,8 @@ const Frais = {
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn btn-ghost" onclick="Frais.exportCSV()">📥 Export CSV</button>
             <button class="btn" id="fraisBtnNouveauDeplacement" onclick="Frais.openForm()">➕ Nouveau déplacement</button>
+            <button class="btn btn-secondary" id="fraisBtnAchatStock" style="display:none;" onclick="Frais.openAchatStockModal()">\uD83D\uDED2 Achat de stock</button>
+            <button class="btn" id="fraisBtnAjoutConso" style="display:none;" onclick="Frais.openAjoutConsommableModal()">\u2795 Ajouter un consommable</button>
           </div>
         </div>
 
@@ -2235,6 +2615,145 @@ const Frais = {
         </div>
       </div>
 
+
+      <!-- Modale Achat de stock -->
+      <div class="modal" id="fraisAchatStockModal">
+        <div class="modal-content" style="max-width:520px;">
+          <div class="modal-header">
+            <h2>\uD83D\uDED2 Achat de stock (Comptabilit\u00e9)</h2>
+            <button class="close-btn" onclick="Frais.closeAchatStockModal()">&times;</button>
+          </div>
+          <div class="modal-body">
+            <form id="fraisAchatStockForm" onsubmit="Frais.confirmerAchatStock(event)">
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <div class="form-group">
+                  <label>Date de l'achat *</label>
+                  <input type="date" id="fraisAchatStockDate" required>
+                </div>
+                <div class="form-group">
+                  <label>Montant (\u20ac) *</label>
+                  <input type="number" step="0.01" min="0.01" id="fraisAchatStockMontant" required placeholder="0.00">
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label>Fournisseur *</label>
+                <input type="text" id="fraisAchatStockFournisseur" required placeholder="Ex : Leroy Merlin, Bricomarch\u00e9...">
+              </div>
+
+              <div class="form-group">
+                <label>D\u00e9signation *</label>
+                <input type="text" id="fraisAchatStockDesignation" required placeholder="Ex : Bo\u00eete de vis, chevilles, joints assortis">
+              </div>
+
+              <div class="form-group">
+                <label>Mode de paiement *</label>
+                <select id="fraisAchatStockMode" required>
+                  <option value="Virement">Virement</option>
+                  <option value="Esp\u00e8ces">Esp\u00e8ces</option>
+                  <option value="CB" selected>CB</option>
+                  <option value="Ch\u00e8que">Ch\u00e8que</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label>Note (optionnel)</label>
+                <textarea id="fraisAchatStockNote" rows="2" placeholder="Ex : R\u00e9approvisionnement caisse atelier"></textarea>
+              </div>
+
+              <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px;margin-bottom:16px;font-size:.82rem;color:#1e40af;">
+                \u2139\uFE0F Cr\u00e9e directement une d\u00e9pense (DEP) dans le grand livre sans rattacher d'article \u00e0 une intervention.
+              </div>
+
+              <div style="display:flex;gap:10px;">
+                <button type="submit" class="btn btn-success" style="flex:1;">\uD83D\uDCBE Enregistrer la d\u00e9pense</button>
+                <button type="button" class="btn btn-ghost" onclick="Frais.closeAchatStockModal()">Annuler</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modale Ajout Consommable sur Intervention -->
+      <div class="modal" id="fraisAjoutConsoModal">
+        <div class="modal-content" style="max-width:560px;">
+          <div class="modal-header">
+            <h2>\u2795 Ajouter un consommable</h2>
+            <button class="close-btn" onclick="Frais.closeAjoutConsommableModal()">&times;</button>
+          </div>
+          <div class="modal-body">
+            <form id="fraisAjoutConsoForm" onsubmit="Frais.confirmerAjoutConsommable(event)">
+              <input type="hidden" id="fraisAjoutConsoCategorie">
+
+              <div class="form-group">
+                <label>Intervention concern\u00e9e *</label>
+                <select id="fraisAjoutConsoInterId" required style="width:100%;"></select>
+              </div>
+
+              <div class="form-group">
+                <label>Catalogue articles (Param\u00e8tres)</label>
+                <select id="fraisAjoutConsoArticleSelect" onchange="Frais.onAjoutConsoArticleSelect()" style="width:100%;"></select>
+              </div>
+
+              <div class="form-group">
+                <label>D\u00e9signation de l'article *</label>
+                <input type="text" id="fraisAjoutConsoNom" required placeholder="Ex : Serrure, ampoule LED, siphon...">
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <div class="form-group">
+                  <label>Quantit\u00e9 *</label>
+                  <input type="number" step="0.01" min="0.01" id="fraisAjoutConsoQuantite" value="1" oninput="Frais.onAjoutConsoArticleSelect()" required>
+                </div>
+                <div class="form-group">
+                  <label id="fraisAjoutConsoMontantLabel">Montant avanc\u00e9 (\u20ac) *</label>
+                  <input type="number" step="0.01" min="0" id="fraisAjoutConsoMontant" value="0" oninput="Frais.onAjoutConsoRefacChange()" required>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label>Fournisseur (optionnel)</label>
+                <input type="text" id="fraisAjoutConsoFournisseur" placeholder="Ex : Leroy Merlin, Stock atelier...">
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <div class="form-group">
+                  <label>Origine / Prise en charge *</label>
+                  <select id="fraisAjoutConsoSource" onchange="Frais.onAjoutConsoSourceChange()" required>
+                    <option value="benevole">\uD83D\uDC64 Avanc\u00e9 par un b\u00e9n\u00e9vole</option>
+                    <option value="achat_asso">\uD83C\uDFE2 Achat direct association</option>
+                    <option value="stock">\uD83D\uDCE6 Pr\u00e9lev\u00e9 sur stock asso</option>
+                  </select>
+                </div>
+                <div class="form-group" id="fraisAjoutConsoBenevoleGroup">
+                  <label>B\u00e9n\u00e9vole *</label>
+                  <select id="fraisAjoutConsoBenevole" style="width:100%;"></select>
+                </div>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <div class="form-group">
+                  <label>Refacturation adh\u00e9rent *</label>
+                  <select id="fraisAjoutConsoRefacMode" onchange="Frais.onAjoutConsoRefacChange()" required>
+                    <option value="reference">Identique au montant</option>
+                    <option value="libre">Montant libre</option>
+                    <option value="non">Non refactur\u00e9</option>
+                  </select>
+                </div>
+                <div class="form-group" id="fraisAjoutConsoRefacMontantGroup">
+                  <label>Montant \u00e0 refacturer (\u20ac)</label>
+                  <input type="number" step="0.01" min="0" id="fraisAjoutConsoRefacMontant" value="0">
+                </div>
+              </div>
+
+              <div style="display:flex;gap:10px;margin-top:16px;">
+                <button type="submit" class="btn btn-success" style="flex:1;">\uD83D\uDCBE Ajouter le consommable</button>
+                <button type="button" class="btn btn-ghost" onclick="Frais.closeAjoutConsommableModal()">Annuler</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
       <!-- Modale Modification Consommable -->
       <div class="modal" id="fraisConsommableEditModal">
         <div class="modal-content" style="max-width:520px;">
