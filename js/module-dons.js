@@ -402,6 +402,88 @@ const Dons = {
     this.renderVersements();
   },
 
+  _prochainePiece(entries, prefix) {
+    const list = Array.isArray(entries) ? entries : [];
+    const rx = new RegExp('^' + prefix + '-(\\d+)$', 'i');
+    let maxNum = 0;
+    list.forEach(e => {
+      if (!e || !e.piece) return;
+      const m = String(e.piece).trim().match(rx);
+      if (m) {
+        const val = parseInt(m[1], 10);
+        if (!isNaN(val) && val > maxNum) maxNum = val;
+      }
+    });
+    return prefix + '-' + String(maxNum + 1).padStart(3, '0');
+  },
+
+  _lireEntriesCompta() {
+    if (typeof Compta !== 'undefined' && Compta.getAll) return Compta.getAll();
+    if (typeof Storage !== 'undefined' && Storage.getEntries) return Storage.getEntries();
+    return [];
+  },
+
+  _ecrireEntriesCompta(entries) {
+    if (typeof Compta !== 'undefined' && Compta.saveAll) {
+      Compta.saveAll(entries);
+    } else if (typeof Storage !== 'undefined' && Storage.saveEntries) {
+      Storage.saveEntries(entries);
+    }
+  },
+
+  _associerComptaVersements(don, versements) {
+    const listV = Array.isArray(versements) ? versements : [];
+    const oldIds = Array.isArray(don && don.comptaIds) ? don.comptaIds : [];
+    const entries = this._lireEntriesCompta();
+    const canMatchByPos = !!(don && don.recetteGeneree && oldIds.length > 0 && oldIds.length === listV.length);
+
+    listV.forEach((v, idx) => {
+      if (v.comptaId !== undefined && v.comptaId !== null && String(v.comptaId) !== '') {
+        return;
+      }
+      if (canMatchByPos && oldIds[idx] !== undefined && oldIds[idx] !== null && String(oldIds[idx]) !== '') {
+        v.comptaId = oldIds[idx];
+        return;
+      }
+      const pieceRef = v.comptaPiece || v.piece || '';
+      if (pieceRef) {
+        const found = entries.find(e => e && String(e.piece) === String(pieceRef));
+        if (found) {
+          v.comptaId = found.id;
+        }
+      }
+    });
+  },
+
+  _estDossierGenere(versements) {
+    const listV = Array.isArray(versements) ? versements : [];
+    if (listV.length === 0) return false;
+    return listV.every(v => v && v.comptaId !== undefined && v.comptaId !== null && String(v.comptaId) !== '');
+  },
+
+  _construireRecetteDon(don, v, pieceNum, comptaId) {
+    const tiersNom = ((don.prenom || '') + ' ' + (don.nom || '')).trim() || 'Donateur';
+    const libDon = '\uD83C\uDF81 Don' + (don.campagne ? ' \u2014 ' + don.campagne : (don.interventionNumero ? ' \u2014 ' + don.interventionNumero : ''));
+    return {
+      id: comptaId,
+      type: 'recette',
+      date: v.date,
+      piece: pieceNum,
+      yapla: don.numeroDonateur || '-',
+      tiers: tiersNom,
+      intervention: don.interventionNumero || 'Aucune / Autre',
+      paiement: v.mode || 'CB',
+      items: [{
+        name: libDon,
+        amount: parseFloat(v.montant) || 0,
+        category: 'don'
+      }],
+      total: parseFloat(v.montant) || 0,
+      source: 'don',
+      donId: don.id,
+      versementId: v.id
+    };
+  },
   save(event) {
     event.preventDefault();
     const id = document.getElementById('donEditId').value;
@@ -411,7 +493,14 @@ const Dons = {
     const notes = document.getElementById('donNotes').value.trim();
     const recuDemande = this.interetGeneralActif() && document.getElementById('donRecuFiscal').checked;
 
-    const versements = this.versementsTemp.filter(v => (v.montant || 0) > 0);
+    const versements = this.versementsTemp.filter(v => (parseFloat(v.montant) || 0) > 0).map(v => ({
+      id: v.id || (Date.now() + Math.random()),
+      date: v.date,
+      montant: parseFloat(v.montant) || 0,
+      mode: v.mode,
+      notes: v.notes || '',
+      comptaId: (v.comptaId !== undefined && v.comptaId !== null && String(v.comptaId) !== '') ? v.comptaId : null
+    }));
     if (versements.length === 0) { alert('Au moins un versement avec un montant positif.'); return; }
 
     let contactId = null;
@@ -419,15 +508,16 @@ const Dons = {
     const contactMode = document.getElementById('donContactMode').value;
     if (contactMode === 'existant') {
       contactId = parseFloat(document.getElementById('donContactId').value);
-      if (!contactId) { alert('Sélectionnez un contact.'); return; }
+      if (!contactId) { alert('S\u00e9lectionnez un contact.'); return; }
       contact = Storage.getAdherents().find(a => a.id === contactId);
     } else {
       const prenom = document.getElementById('donNewPrenom').value.trim();
       const nom = document.getElementById('donNewNom').value.trim();
-      if (!prenom || !nom) { alert('Prénom et nom obligatoires.'); return; }
+      if (!prenom || !nom) { alert('Pr\u00e9nom et nom obligatoires.'); return; }
       const totalTemp = versements.reduce((s, v) => s + v.montant, 0);
       const r = this.upsertContact({
-        prenom, nom,
+        prenom: prenom,
+        nom: nom,
         email: document.getElementById('donNewEmail').value.trim(),
         tel: document.getElementById('donNewTel').value.trim(),
         montantTotal: totalTemp
@@ -436,11 +526,17 @@ const Dons = {
       contact = Storage.getAdherents().find(a => a.id === contactId);
     }
 
-    // Récupérer l'ID de l'intervention liée si le numéro est fourni
     let interventionId = null;
     if (interventionNumero && typeof Interventions !== 'undefined') {
       const inter = Interventions.getAll().find(i => i.numero === interventionNumero);
       if (inter) interventionId = inter.id;
+    }
+
+    const list = this.getAll();
+    const existingDon = id ? list.find(d => String(d.id) === String(id)) : null;
+
+    if (existingDon) {
+      this._associerComptaVersements(existingDon, versements);
     }
 
     const data = {
@@ -453,26 +549,83 @@ const Dons = {
       cp: contact.cp || '',
       ville: contact.ville || '',
       pays: contact.pays || 'France',
-      exercice,
-      campagne,
-      interventionId,
+      exercice: exercice,
+      campagne: campagne,
+      interventionId: interventionId,
       interventionNumero: interventionNumero || null,
-      notes,
-      recuDemande,
-      versements: versements.map(v => ({ id: v.id || Date.now() + Math.random(), date: v.date, montant: v.montant, mode: v.mode, notes: v.notes || '' })),
-      source: 'manuelle',
+      notes: notes,
+      recuDemande: recuDemande,
+      versements: versements,
+      source: existingDon ? (existingDon.source || 'manuelle') : 'manuelle',
       statut: 'Actif'
     };
     this.recalculerTotaux(data);
 
-    const list = this.getAll();
-    if (id) {
+    let comptaModifiee = false;
+    const entries = this._lireEntriesCompta();
+
+    if (existingDon) {
+      const anciensIds = [];
+      (existingDon.versements || []).forEach(v => {
+        if (v && v.comptaId !== undefined && v.comptaId !== null && String(v.comptaId) !== '') {
+          anciensIds.push(String(v.comptaId));
+        }
+      });
+      if (Array.isArray(existingDon.comptaIds)) {
+        existingDon.comptaIds.forEach(cid => {
+          if (cid !== undefined && cid !== null && String(cid) !== '') {
+            anciensIds.push(String(cid));
+          }
+        });
+      }
+
+      const gardesIds = new Set();
+      const tiersNom = ((data.prenom || '') + ' ' + (data.nom || '')).trim() || 'Donateur';
+
+      versements.forEach(v => {
+        if (v.comptaId !== undefined && v.comptaId !== null && String(v.comptaId) !== '') {
+          const cidStr = String(v.comptaId);
+          gardesIds.add(cidStr);
+          const idxEntry = entries.findIndex(e => e && String(e.id) === cidStr);
+          if (idxEntry !== -1) {
+            const e = entries[idxEntry];
+            e.total = v.montant;
+            e.date = v.date;
+            e.paiement = v.mode || 'CB';
+            e.tiers = tiersNom;
+            e.yapla = data.numeroDonateur || e.yapla || '-';
+            e.intervention = data.interventionNumero || 'Aucune / Autre';
+            if (Array.isArray(e.items) && e.items[0]) {
+              e.items[0].amount = v.montant;
+            }
+            comptaModifiee = true;
+          } else {
+            v.comptaId = null;
+          }
+        }
+      });
+
+      const idsASupprimer = anciensIds.filter(cidStr => !gardesIds.has(cidStr));
+      if (idsASupprimer.length > 0) {
+        const setSupp = new Set(idsASupprimer);
+        const filteredEntries = entries.filter(e => !e || !setSupp.has(String(e.id)));
+        if (filteredEntries.length !== entries.length) {
+          entries.length = 0;
+          filteredEntries.forEach(x => entries.push(x));
+          comptaModifiee = true;
+        }
+      }
+
+      data.comptaIds = versements
+        .map(v => v.comptaId)
+        .filter(cid => cid !== undefined && cid !== null && String(cid) !== '');
+      data.recetteGeneree = this._estDossierGenere(versements);
+      data.recuNumero = existingDon.recuNumero;
+      data.recuGenere = existingDon.recuGenere;
+      data.dateRecu = existingDon.dateRecu;
+
       const idx = list.findIndex(d => String(d.id) === String(id));
       if (idx !== -1) {
-        data.recetteGeneree = list[idx].recetteGeneree;
-        data.comptaIds = list[idx].comptaIds || [];
-        data.recuNumero = list[idx].recuNumero;
-        data.recuGenere = list[idx].recuGenere;
         list[idx] = { ...list[idx], ...data };
       }
     } else {
@@ -483,25 +636,35 @@ const Dons = {
       data.comptaIds = [];
       list.push(data);
     }
+
+    if (comptaModifiee) {
+      this._ecrireEntriesCompta(entries);
+      if (typeof Compta !== 'undefined' && Compta.render) Compta.render();
+    }
+
     this.saveAll(list);
     this.closeForm();
     this.render();
     if (typeof Adherents !== 'undefined') Adherents.render();
+    if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
     BricoBol.updateStorageInfo();
-    alert('✅ Don enregistré.');
+    alert('\u2705 Don enregistr\u00e9.');
   },
-
   // ---------- Enregistrement automatique de don (depuis mission) ----------
   enregistrerDonAutomatique(options) {
-    const { interventionId, interventionNumero, demandeur, montant, date, mode } = options || {};
-    const montantNum = parseFloat(montant) || 0;
+    const opts = options || {};
+    const interventionId = opts.interventionId;
+    const interventionNumero = opts.interventionNumero;
+    const demandeur = opts.demandeur;
+    const date = opts.date;
+    const mode = opts.mode;
+    const montantNum = parseFloat(opts.montant) || 0;
     if (montantNum <= 0) return null;
 
     const dateDon = date || Utils.todayISO();
-    const modePaie = mode || 'Espèces';
+    const modePaie = mode || 'Esp\u00e8ces';
     const annee = new Date(dateDon).getFullYear();
 
-    // 1) Trouver le contact adhérent
     const contacts = Storage.getAdherents();
     let contact = null;
 
@@ -517,8 +680,8 @@ const Dons = {
     if (!contact && demandeur) {
       const nomCherche = demandeur.toLowerCase().trim();
       contact = contacts.find(a => {
-        const complet = `${a.prenom || ''} ${a.nom || ''}`.toLowerCase().trim();
-        const inverse = `${a.nom || ''} ${a.prenom || ''}`.toLowerCase().trim();
+        const complet = ((a.prenom || '') + ' ' + (a.nom || '')).toLowerCase().trim();
+        const inverse = ((a.nom || '') + ' ' + (a.prenom || '')).toLowerCase().trim();
         return complet === nomCherche || inverse === nomCherche;
       });
       if (!contact) {
@@ -534,17 +697,16 @@ const Dons = {
     }
 
     const prenom = contact ? (contact.prenom || '') : '';
-    const nom = contact ? (contact.nom || '') : (demandeur || 'Adhérent');
+    const nom = contact ? (contact.nom || '') : (demandeur || 'Adh\u00e9rent');
     const adherentId = contact ? contact.id : null;
 
-    // 2) Chercher si un dossier Don existe déjà pour ce contact et cette année
     const listDons = this.getAll();
     let donExistant = null;
     if (adherentId) {
       donExistant = listDons.find(d => String(d.adherentId) === String(adherentId) && d.exercice === annee);
     }
     if (!donExistant && (prenom || nom)) {
-      donExistant = listDons.find(d => 
+      donExistant = listDons.find(d =>
         (d.nom || '').toLowerCase().trim() === nom.toLowerCase().trim() &&
         (d.prenom || '').toLowerCase().trim() === prenom.toLowerCase().trim() &&
         d.exercice === annee
@@ -552,50 +714,43 @@ const Dons = {
     }
 
     const versementId = Date.now() + Math.random();
+    const comptaId = Date.now() + Math.random();
     const nouveauVersement = {
       id: versementId,
       date: dateDon,
       montant: montantNum,
       mode: modePaie,
-      notes: `Don reçu lors de l'intervention ${interventionNumero || ''}`.trim()
+      notes: ('Don re\u00e7u lors de l\'intervention ' + (interventionNumero || '')).trim(),
+      comptaId: comptaId
     };
 
-    // 3) Créer l'écriture comptable de recette immédiatement
-    const comptaList = (typeof Compta !== 'undefined') ? Compta.getAll() : Storage.getEntries();
-    const comptaId = Date.now() + Math.random();
-    const pieceCount = comptaList.filter(e => e.type === 'recette').length + 1;
-    const pieceNum = 'REC-' + String(pieceCount).padStart(3, '0');
-
-    const entry = {
-      id: comptaId,
-      type: 'recette',
-      date: dateDon,
-      piece: pieceNum,
-      yapla: (donExistant && donExistant.numeroDonateur) ? donExistant.numeroDonateur : '-',
-      tiers: `${prenom} ${nom}`.trim(),
-      intervention: interventionNumero || 'Aucune / Autre',
-      paiement: modePaie,
-      items: [{
-        name: `🎁 Don de soutien${interventionNumero ? ' — ' + interventionNumero : ''}`,
-        amount: montantNum,
-        category: 'don'
-      }],
-      total: montantNum,
-      source: 'don',
-      versementId: versementId
+    const comptaList = this._lireEntriesCompta();
+    const pieceNum = this._prochainePiece(comptaList, 'REC');
+    const donRef = donExistant || {
+      id: null,
+      numeroDonateur: '',
+      prenom: prenom,
+      nom: nom,
+      campagne: '',
+      interventionNumero: interventionNumero || null
     };
+    if (!donRef.interventionNumero && interventionNumero) {
+      donRef.interventionNumero = interventionNumero;
+    }
+
+    const entry = this._construireRecetteDon(donRef, nouveauVersement, pieceNum, comptaId);
     comptaList.push(entry);
-    if (typeof Compta !== 'undefined') Compta.saveAll(comptaList);
-    else Storage.saveEntries(comptaList);
+    this._ecrireEntriesCompta(comptaList);
 
-    // 4) Mettre à jour ou créer la fiche Don
     if (donExistant) {
       donExistant.versements = donExistant.versements || [];
+      this._associerComptaVersements(donExistant, donExistant.versements);
       donExistant.versements.push(nouveauVersement);
       if (interventionNumero) donExistant.interventionNumero = interventionNumero;
-      donExistant.comptaIds = donExistant.comptaIds || [];
-      donExistant.comptaIds.push(comptaId);
-      donExistant.recetteGeneree = true;
+      donExistant.comptaIds = donExistant.versements
+        .map(v => v.comptaId)
+        .filter(cid => cid !== undefined && cid !== null && String(cid) !== '');
+      donExistant.recetteGeneree = this._estDossierGenere(donExistant.versements);
       this.recalculerTotaux(donExistant);
     } else {
       const n = Storage.getCounter();
@@ -618,7 +773,7 @@ const Dons = {
         campagne: 'Campagne annuelle',
         interventionId: interventionId || null,
         interventionNumero: interventionNumero || null,
-        notes: `Don créé automatiquement suite à l'intervention ${interventionNumero || ''}`.trim(),
+        notes: ('Don cr\u00e9\u00e9 automatiquement suite \u00e0 l\'intervention ' + (interventionNumero || '')).trim(),
         recuDemande: false,
         recuNumero: null,
         recuGenere: false,
@@ -634,81 +789,92 @@ const Dons = {
 
     this.saveAll(listDons);
 
-    // 5) Rafraîchir les modules concernés
     this.render();
-    if (typeof Compta !== 'undefined') Compta.render();
-    if (typeof Interventions !== 'undefined') Interventions.render();
+    if (typeof Compta !== 'undefined' && Compta.render) Compta.render();
+    if (typeof Interventions !== 'undefined' && Interventions.render) Interventions.render();
     if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
     BricoBol.updateStorageInfo();
 
-    return { montant: montantNum, pieceNum };
+    return { montant: montantNum, pieceNum: pieceNum };
   },
-
   genererRecettesCompta() {
-    if (typeof Compta === 'undefined') { alert('Module Comptabilité non disponible.'); return; }
-    const list = this.getAll().filter(d => !d.recetteGeneree && d.montantTotal > 0);
-    if (list.length === 0) { alert('Aucun don à transférer.'); return; }
-    if (!confirm(`Créer les recettes en comptabilité pour ${list.length} donateur(s) ?\n\n1 recette par versement.`)) return;
+    if (typeof Compta === 'undefined') { alert('Module Comptabilit\u00e9 non disponible.'); return; }
+    const allDons = this.getAll();
+    const candidats = [];
 
-    const comptaList = Compta.getAll();
-    let created = 0;
-
-    list.forEach(d => {
-      d.comptaIds = [];
-      (d.versements || []).forEach(v => {
-        if (!v.montant || v.montant <= 0) return;
-        const pieceCount = comptaList.filter(e => e.type === 'recette').length + 1;
-        const piece = 'REC-' + String(pieceCount).padStart(3, '0');
-        const entry = {
-          id: Date.now() + Math.random(),
-          type: 'recette',
-          date: v.date,
-          piece,
-          yapla: d.numeroDonateur || '-',
-          tiers: `${d.prenom} ${d.nom}`,
-          intervention: d.interventionNumero || 'Aucune / Autre',
-          paiement: v.mode || 'CB',
-          items: [{ name: `🎁 Don${d.campagne ? ' — ' + d.campagne : ''}`, amount: v.montant, category: '' }],
-          total: v.montant,
-          source: 'don',
-          donId: d.id,
-          versementId: v.id
-        };
-        comptaList.push(entry);
-        d.comptaIds.push(entry.id);
-        created++;
-      });
-      const all = this.getAll();
-      const idx = all.findIndex(x => x.id === d.id);
-      if (idx !== -1) {
-        all[idx].recetteGeneree = true;
-        all[idx].comptaIds = d.comptaIds;
-        this.saveAll(all);
+    allDons.forEach(d => {
+      const vers = Array.isArray(d.versements) ? d.versements : [];
+      this._associerComptaVersements(d, vers);
+      const sansCompta = vers.filter(v => (parseFloat(v.montant) || 0) > 0 && (!v.comptaId || String(v.comptaId) === ''));
+      if (sansCompta.length > 0) {
+        candidats.push({ don: d, sansCompta: sansCompta });
       }
     });
 
-    Compta.saveAll(comptaList);
+    if (candidats.length === 0) { alert('Aucun don \u00e0 transf\u00e9rer.'); return; }
+    if (!confirm('Cr\u00e9er les recettes en comptabilit\u00e9 pour ' + candidats.length + ' donateur(s) ?\n\n1 recette par versement non transf\u00e9r\u00e9.')) return;
+
+    const comptaList = this._lireEntriesCompta();
+    let created = 0;
+
+    candidats.forEach(item => {
+      const d = item.don;
+      const vers = Array.isArray(d.versements) ? d.versements : [];
+      vers.forEach(v => {
+        const m = parseFloat(v.montant) || 0;
+        if (m <= 0) return;
+        if (v.comptaId !== undefined && v.comptaId !== null && String(v.comptaId) !== '') return;
+        const piece = this._prochainePiece(comptaList, 'REC');
+        const comptaId = Date.now() + Math.random();
+        v.comptaId = comptaId;
+        const entry = this._construireRecetteDon(d, v, piece, comptaId);
+        comptaList.push(entry);
+        created++;
+      });
+      d.comptaIds = vers
+        .map(v => v.comptaId)
+        .filter(cid => cid !== undefined && cid !== null && String(cid) !== '');
+      d.recetteGeneree = this._estDossierGenere(vers);
+    });
+
+    this._ecrireEntriesCompta(comptaList);
+    this.saveAll(allDons);
     Compta.render();
     this.render();
     if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
-    alert(`✅ ${created} recette(s) créée(s).`);
+    alert('\u2705 ' + created + ' recette(s) cr\u00e9\u00e9e(s).');
   },
-
   remove(id) {
     const d = this.getAll().find(x => x.id === id);
     if (!d) return;
-    if (!confirm(`Supprimer le don de ${d.prenom} ${d.nom} (${d.montantTotal.toFixed(2)} €) ?\n\nLes recettes comptables liées seront supprimées.`)) return;
-    if (d.comptaIds && d.comptaIds.length > 0 && typeof Compta !== 'undefined') {
-      const comptaList = Compta.getAll().filter(e => !d.comptaIds.includes(e.id));
-      Compta.saveAll(comptaList);
-      Compta.render();
+    if (!confirm('Supprimer le don de ' + d.prenom + ' ' + d.nom + ' (' + d.montantTotal.toFixed(2) + ' \u20ac) ?\n\nLes recettes comptables li\u00e9es seront supprim\u00e9es.')) return;
+
+    const idsToDelete = new Set();
+    if (Array.isArray(d.comptaIds)) {
+      d.comptaIds.forEach(cid => {
+        if (cid !== undefined && cid !== null && String(cid) !== '') idsToDelete.add(String(cid));
+      });
     }
+    if (Array.isArray(d.versements)) {
+      d.versements.forEach(v => {
+        if (v && v.comptaId !== undefined && v.comptaId !== null && String(v.comptaId) !== '') {
+          idsToDelete.add(String(v.comptaId));
+        }
+      });
+    }
+
+    if (idsToDelete.size > 0) {
+      const entries = this._lireEntriesCompta();
+      const filtered = entries.filter(e => !e || !idsToDelete.has(String(e.id)));
+      this._ecrireEntriesCompta(filtered);
+      if (typeof Compta !== 'undefined' && Compta.render) Compta.render();
+    }
+
     this.saveAll(this.getAll().filter(x => x.id !== id));
     this.render();
+    if (typeof Dashboard !== 'undefined' && Dashboard.render) Dashboard.render();
     BricoBol.updateStorageInfo();
   },
-
-  // ---------- Reçu fiscal ----------
   genererRecu(id) {
     const d = this.getAll().find(x => x.id === id);
     if (!d) return;
