@@ -318,7 +318,58 @@ const Storage = {
     intervention.benevole2 = propre[1] || '';
   },
 
-  saveInterventions(list) { this.set('interventions', list); },
+  saveInterventions(list) {
+    this._attribuerNumerosDefinitifs(list);
+    this.set('interventions', list);
+  },
+
+  // Une demande (DEM-xxx) recoit son numero INT-xxx definitif des qu'elle n'est plus "demande" ni "annulee".
+  // Les references (deplacements, dons, ecritures compta) sont mises a jour dans la foulee.
+  _attribuerNumerosDefinitifs(list) {
+    if (!Array.isArray(list)) return;
+    const aChanger = list.filter(i => i && /^DEM-\d+$/.test(String(i.numero || '')) && i.statut && i.statut !== 'demande' && i.statut !== 'annulee');
+    if (aChanger.length === 0) return;
+    aChanger.sort((a, b) => String(a.datePrevue || '').localeCompare(String(b.datePrevue || '')) || ((a.id || 0) - (b.id || 0)));
+    const corr = {};
+    let n = this.getIntCounter();
+    aChanger.forEach(i => {
+      const ancien = i.numero;
+      const nouveau = 'INT-' + String(n).padStart(3, '0');
+      n++;
+      i.numero = nouveau;
+      corr[ancien] = nouveau;
+    });
+    this.saveIntCounter(n);
+
+    const deps = this.getDeplacements();
+    let depModif = false;
+    deps.forEach(d => {
+      if (!Array.isArray(d.interventions)) return;
+      d.interventions.forEach((it, k) => {
+        if (typeof it === 'string') {
+          if (corr[it]) { d.interventions[k] = corr[it]; depModif = true; }
+        } else if (it && corr[it.numero]) {
+          it.numero = corr[it.numero];
+          depModif = true;
+        }
+      });
+    });
+    if (depModif) this.saveDeplacements(deps);
+
+    const dons = this.get('dons', []);
+    let donModif = false;
+    dons.forEach(x => {
+      if (x.interventionNumero && corr[x.interventionNumero]) { x.interventionNumero = corr[x.interventionNumero]; donModif = true; }
+    });
+    if (donModif) this.set('dons', dons);
+
+    const ents = this.getEntries();
+    let entModif = false;
+    ents.forEach(e => {
+      if (e.intervention && corr[e.intervention]) { e.intervention = corr[e.intervention]; entModif = true; }
+    });
+    if (entModif) this.saveEntries(ents);
+  },
   getDeplacements() { return this.get('deplacements', []); },
   saveDeplacements(list) { this.set('deplacements', list); },
   getParametres() {

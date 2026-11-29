@@ -14,6 +14,15 @@ const Interventions = {
   getAll() { return Storage.getInterventions(); },
   saveAll(list) { Storage.saveInterventions(list); },
 
+  nextNumeroProvisoire() {
+    let max = 0;
+    this.getAll().forEach(i => {
+      const m = /^DEM-(\d+)$/.exec(String(i.numero || ''));
+      if (m) max = Math.max(max, parseInt(m[1], 10));
+    });
+    return 'DEM-' + String(max + 1).padStart(3, '0');
+  },
+
   nextNumero() {
     const n = Storage.getIntCounter();
     Storage.saveIntCounter(n + 1);
@@ -306,7 +315,7 @@ const Interventions = {
       const idx = list.findIndex(i => String(i.id) === String(id));
       if (idx !== -1) list[idx] = { ...list[idx], ...data };
     } else {
-      list.push({ id: Date.now(), numero: this.nextNumero(), dateCreation: Utils.todayISO(), ...data });
+      list.push({ id: Date.now(), numero: (data.statut === 'demande' ? this.nextNumeroProvisoire() : this.nextNumero()), dateCreation: Utils.todayISO(), ...data });
     }
     this.saveAll(list);
     this.closeForm();
