@@ -260,6 +260,53 @@ const Frais = {
     this.render();
     if (typeof BricoBol !== 'undefined' && BricoBol.updateStorageInfo) BricoBol.updateStorageInfo();
   },
+  _enrichirTitresMois(htmlListe, statsParMois) {
+    if (!htmlListe || !statsParMois) return htmlListe;
+    const marker = '<span style="font-size:.78rem;font-weight:600;color:#64748b;background:#e2e8f0;padding:2px 8px;border-radius:12px;">';
+    const sepStart = '<div class="titre-mois-separateur"';
+    let pos = 0;
+    let out = '';
+    while (true) {
+      const idxSep = htmlListe.indexOf(sepStart, pos);
+      if (idxSep === -1) {
+        out += htmlListe.slice(pos);
+        break;
+      }
+      out += htmlListe.slice(pos, idxSep);
+      const idxEndDiv = htmlListe.indexOf('</div>', idxSep);
+      if (idxEndDiv === -1) {
+        out += htmlListe.slice(idxSep);
+        break;
+      }
+      let bloc = htmlListe.slice(idxSep, idxEndDiv + 6);
+      let ymMatch = '';
+      const keys = Object.keys(statsParMois);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        const nomM = Utils.nomMois(k);
+        if (nomM && bloc.indexOf(Utils.escapeHtml(nomM)) !== -1) {
+          ymMatch = k;
+          break;
+        }
+      }
+      if (ymMatch && statsParMois[ymMatch]) {
+        const idxBadge = bloc.indexOf(marker);
+        if (idxBadge !== -1) {
+          const idxBadgeEnd = bloc.indexOf('</span>', idxBadge);
+          if (idxBadgeEnd !== -1) {
+            bloc = bloc.slice(0, idxBadge) +
+              '<span style="font-size:.76rem;font-weight:600;color:#334155;background:#e2e8f0;padding:2px 10px;border-radius:12px;">' +
+              statsParMois[ymMatch] +
+              '</span>' +
+              bloc.slice(idxBadgeEnd + 7);
+          }
+        }
+      }
+      out += bloc;
+      pos = idxEndDiv + 6;
+    }
+    return out;
+  },
   getAllConsommables() {
     const inters = (typeof Storage !== 'undefined' && Storage.getInterventions) ? Storage.getInterventions() : [];
     const items = [];
@@ -355,7 +402,7 @@ const Frais = {
 
   _renderSousOngletDeplacements(container) {
     const all = this.getAll();
-    const list = this.getFiltered();
+    const filteredStatut = this.getFiltered();
 
     const aRembourser = all.filter(f => !f.rembourse).reduce((s, f) => s + (f.montant || 0), 0);
     const totalKm = all.reduce((s, f) => s + (f.km || 0), 0);
@@ -364,51 +411,97 @@ const Frais = {
     const elStat1Label = document.getElementById('fraisStat1Label');
     const elStat1Val = document.getElementById('fraisStatARembourser');
     const elStat1Sub = document.getElementById('fraisStat1Sub');
-    if (elStat1Label) elStat1Label.textContent = 'À rembourser';
-    if (elStat1Val) elStat1Val.textContent = aRembourser.toFixed(2) + ' €';
+    if (elStat1Label) elStat1Label.textContent = '\u00C0 rembourser';
+    if (elStat1Val) elStat1Val.textContent = aRembourser.toFixed(2) + ' \u20ac';
     if (elStat1Sub) elStat1Sub.textContent = 'Total en attente';
 
     const elStat2Label = document.getElementById('fraisStat2Label');
     const elStat2Val = document.getElementById('fraisStatKm');
     const elStat2Sub = document.getElementById('fraisStat2Sub');
-    if (elStat2Label) elStat2Label.textContent = 'Kilométrage';
+    if (elStat2Label) elStat2Label.textContent = 'Kilom\u00e9trage';
     if (elStat2Val) elStat2Val.textContent = totalKm.toFixed(0) + ' km';
     if (elStat2Sub) elStat2Sub.textContent = 'Total parcouru';
 
     const elStat3Label = document.getElementById('fraisStat3Label');
     const elStat3Val = document.getElementById('fraisStatNb');
     const elStat3Sub = document.getElementById('fraisStat3Sub');
-    if (elStat3Label) elStat3Label.textContent = 'Déplacements';
+    if (elStat3Label) elStat3Label.textContent = 'D\u00e9placements';
     if (elStat3Val) elStat3Val.textContent = all.length;
-    if (elStat3Sub) elStat3Sub.textContent = 'Total enregistré';
+    if (elStat3Sub) elStat3Sub.textContent = 'Total enregistr\u00e9';
 
     const elStat4Label = document.getElementById('fraisStat4Label');
     const elStat4Val = document.getElementById('fraisStatTotal');
     const elStat4Sub = document.getElementById('fraisStat4Sub');
-    if (elStat4Label) elStat4Label.textContent = 'Déjà remboursé';
-    if (elStat4Val) elStat4Val.textContent = totalRembourse.toFixed(2) + ' €';
+    if (elStat4Label) elStat4Label.textContent = 'D\u00e9j\u00e0 rembours\u00e9';
+    if (elStat4Val) elStat4Val.textContent = totalRembourse.toFixed(2) + ' \u20ac';
     if (elStat4Sub) elStat4Sub.textContent = 'Cumul historique';
 
-    const cnt = document.getElementById('fraisCount');
-    if (cnt) cnt.textContent = `${list.length} déplacement${list.length > 1 ? 's' : ''} · Barème : ${this.getBareme().toFixed(2)} €/km`;
+    const vue = 'frais_dep';
+    const getDateDep = f => f.date || '';
+    const barreHtml = Utils.barreListeHTML({
+      vue: vue,
+      list: filteredStatut,
+      getDate: getDateDep,
+      onchange: 'Frais.render()',
+      defautTri: 'recent',
+      avecMois: true
+    });
 
-    if (list.length === 0) {
-      container.innerHTML = '<div class="card"><div class="empty-state">Aucun déplacement. Cliquez sur « ➕ Nouveau déplacement ».</div></div>';
+    const filteredMois = Utils.filtrerParMois(filteredStatut, vue, getDateDep);
+    const triees = Utils.trierListe(filteredMois, vue, f => f.date || '', 'recent');
+    const pagin = Utils.paginerListe(triees, vue);
+
+    const cnt = document.getElementById('fraisCount');
+    if (cnt) cnt.textContent = filteredMois.length + ' d\u00e9placement' + (filteredMois.length > 1 ? 's' : '') + ' \u00b7 Bar\u00e8me : ' + this.getBareme().toFixed(2) + ' \u20ac/km';
+
+    if (triees.length === 0) {
+      container.innerHTML = '<div class="card" style="padding:12px;margin-bottom:10px;">' + barreHtml + '</div>' +
+        '<div class="card"><div class="empty-state">Aucun d\u00e9placement. Cliquez sur \u00ab \u2795 Nouveau d\u00e9placement \u00bb.</div></div>';
       return;
     }
-    list.sort((a, b) => new Date(b.date) - new Date(a.date));
-    container.innerHTML = list.map(f => this.renderCard(f)).join('');
-  },
 
-  _renderSousOngletConsommables(container, tousConsos) {
-    const list = this.getFilteredConsommables();
+    const moisAgg = {};
+    filteredMois.forEach(f => {
+      const d = getDateDep(f);
+      if (d && d.length >= 7) {
+        const ym = d.substring(0, 7);
+        if (!moisAgg[ym]) moisAgg[ym] = { nb: 0, remb: 0 };
+        moisAgg[ym].nb += 1;
+        if (!f.rembourse) {
+          moisAgg[ym].remb += (parseFloat(f.montant) || 0);
+        }
+      }
+    });
+
+    const statsParMois = {};
+    Object.keys(moisAgg).forEach(ym => {
+      const st = moisAgg[ym];
+      statsParMois[ym] = st.nb + ' d\u00e9p.' + (st.nb > 1 ? 's' : '') + ' \u00b7 \u00C0 rembourser : ' + st.remb.toFixed(2) + ' \u20ac';
+    });
+
+    const listeBrute = Utils.rendreListeAvecMois({
+      pageItems: pagin.pageItems,
+      allFilteredList: filteredMois,
+      getDate: getDateDep,
+      renderItem: f => this.renderCard(f),
+      estTriParDate: true
+    });
+
+    const listeHtml = this._enrichirTitresMois(listeBrute, statsParMois);
+    const bandeauHtml = Utils.paginationBandeauHTML(vue, pagin, 'Frais.render()');
+
+    container.innerHTML = '<div class="card" style="padding:12px;margin-bottom:10px;">' + barreHtml + '</div>' +
+      listeHtml +
+      bandeauHtml;
+  },  _renderSousOngletConsommables(container, tousConsos) {
+    const filteredStatut = this.getFilteredConsommables();
 
     let benevolesAttente = 0;
     let achatsAssoAttente = 0;
     let aEncaisserAttente = 0;
     let totalValide = 0;
 
-    tousConsos.forEach(c => {
+    filteredStatut.forEach(c => {
       this._flux(c).forEach(fl => {
         const m = parseFloat(fl.montant) || 0;
         if (fl.fait) {
@@ -442,7 +535,7 @@ const Frais = {
     const elStat3Sub = document.getElementById('fraisStat3Sub');
     if (elStat3Label) elStat3Label.textContent = '\uD83C\uDFE2 Achats asso en attente';
     if (elStat3Val) elStat3Val.textContent = achatsAssoAttente.toFixed(2) + ' \u20ac';
-    if (elStat3Sub) elStat3Sub.textContent = tousConsos.length + ' article' + (tousConsos.length > 1 ? 's' : '') + ' au total';
+    if (elStat3Sub) elStat3Sub.textContent = filteredStatut.length + ' article' + (filteredStatut.length > 1 ? 's' : '') + ' filtr\u00e9' + (filteredStatut.length > 1 ? 's' : '');
 
     const elStat4Label = document.getElementById('fraisStat4Label');
     const elStat4Val = document.getElementById('fraisStatTotal');
@@ -451,18 +544,69 @@ const Frais = {
     if (elStat4Val) elStat4Val.textContent = totalValide.toFixed(2) + ' \u20ac';
     if (elStat4Sub) elStat4Sub.textContent = 'D\u00e9penses et recettes enregistr\u00e9es';
 
-    const cnt = document.getElementById('fraisCount');
-    if (cnt) cnt.textContent = list.length + ' article' + (list.length > 1 ? 's' : '') + ' consommable' + (list.length > 1 ? 's' : '');
+    const vue = 'frais_conso';
+    const getDateConso = c => c.dateIntervention || '';
+    const barreHtml = Utils.barreListeHTML({
+      vue: vue,
+      list: filteredStatut,
+      getDate: getDateConso,
+      onchange: 'Frais.render()',
+      defautTri: 'recent',
+      avecMois: true
+    });
 
-    if (list.length === 0) {
-      container.innerHTML = '<div class="card"><div class="empty-state">Aucun consommable enregistr\u00e9. Les consommables sont saisis lors de la validation des interventions dans \u00ab Missions \u00bb.</div></div>';
+    const filteredMois = Utils.filtrerParMois(filteredStatut, vue, getDateConso);
+    const triees = Utils.trierListe(filteredMois, vue, c => c.dateIntervention || '', 'recent');
+    const pagin = Utils.paginerListe(triees, vue);
+
+    const cnt = document.getElementById('fraisCount');
+    if (cnt) cnt.textContent = filteredMois.length + ' article' + (filteredMois.length > 1 ? 's' : '') + ' consommable' + (filteredMois.length > 1 ? 's' : '');
+
+    if (triees.length === 0) {
+      container.innerHTML = '<div class="card" style="padding:12px;margin-bottom:10px;">' + barreHtml + '</div>' +
+        '<div class="card"><div class="empty-state">Aucun consommable enregistr\u00e9. Les consommables sont saisis lors de la validation des interventions dans \u00ab Missions \u00bb.</div></div>';
       return;
     }
 
-    container.innerHTML = list.map(c => this.renderConsommableCard(c)).join('');
-  },
+    const moisAgg = {};
+    filteredMois.forEach(c => {
+      const d = getDateConso(c);
+      if (d && d.length >= 7) {
+        const ym = d.substring(0, 7);
+        if (!moisAgg[ym]) moisAgg[ym] = { nb: 0, cout: 0, refac: 0 };
+        moisAgg[ym].nb += 1;
+        const mod = this._modeleConso(c);
+        const coutArticle = mod.montant > 0
+          ? mod.montant
+          : ((mod.source === 'stock' && mod.refacMontant > 0) ? mod.refacMontant : 0);
+        moisAgg[ym].cout += coutArticle;
+        if (mod.refacMode !== 'non') {
+          moisAgg[ym].refac += mod.refacMontant;
+        }
+      }
+    });
 
-  renderConsommableCard(c) {
+    const statsParMois = {};
+    Object.keys(moisAgg).forEach(ym => {
+      const st = moisAgg[ym];
+      statsParMois[ym] = st.nb + ' art.' + (st.nb > 1 ? 's' : '') + ' \u00b7 Co\u00fbt : ' + st.cout.toFixed(2) + ' \u20ac \u00b7 \u00C0 refacturer : ' + st.refac.toFixed(2) + ' \u20ac';
+    });
+
+    const listeBrute = Utils.rendreListeAvecMois({
+      pageItems: pagin.pageItems,
+      allFilteredList: filteredMois,
+      getDate: getDateConso,
+      renderItem: c => this.renderConsommableCard(c),
+      estTriParDate: true
+    });
+
+    const listeHtml = this._enrichirTitresMois(listeBrute, statsParMois);
+    const bandeauHtml = Utils.paginationBandeauHTML(vue, pagin, 'Frais.render()');
+
+    container.innerHTML = '<div class="card" style="padding:12px;margin-bottom:10px;">' + barreHtml + '</div>' +
+      listeHtml +
+      bandeauHtml;
+  },  renderConsommableCard(c) {
     const mod = this._modeleConso(c);
     const flux = this._flux(c);
     const hasPending = flux.some(fl => !fl.fait);
@@ -2292,7 +2436,7 @@ const Frais = {
 
   exportCSV() {
     if (this._sousOnglet === 'consommables') {
-      const list = this.getAllConsommables();
+      const list = this.getFilteredConsommables();
       if (list.length === 0) { alert('Aucun consommable.'); return; }
       const headers = ['Intervention','Demandeur','Date','Article','Fournisseur','Montant','Payeur','Bénévole','Remboursé/Crédité','Date règlement','Mode','Compta'];
       let csv = headers.join(';') + '\n';
@@ -2380,9 +2524,9 @@ const Frais = {
         </div>
 
         <div class="card" style="padding:14px;">
-          <input type="text" id="fraisSearch" placeholder="🔍 Rechercher (bénévole, trajet, article, motif, demandeur)" oninput="Frais.render()" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:.92rem;">
+          <input type="text" id="fraisSearch" placeholder="🔍 Rechercher (bénévole, trajet, article, motif, demandeur)" oninput="Utils.setPage(\x27frais_conso\x27, 1);Utils.setPage(\x27frais_dep\x27, 1);Frais.render()" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:.92rem;">
           <div style="margin-top:10px;">
-            <select id="fraisFilterStatut" onchange="Frais.render()" style="padding:9px;border:1px solid var(--border);border-radius:8px;font-size:.88rem;width:100%;">
+            <select id="fraisFilterStatut" onchange="Utils.setPage(\x27frais_conso\x27, 1);Utils.setPage(\x27frais_dep\x27, 1);Frais.render()" style="padding:9px;border:1px solid var(--border);border-radius:8px;font-size:.88rem;width:100%;">
               <option value="">Tous les statuts</option>
               <option value="a_rembourser">⏳ Tous en attente (à rembourser ou à créditer)</option>
               <option value="benevole_attente">👤 Bénévoles uniquement (à rembourser)</option>
