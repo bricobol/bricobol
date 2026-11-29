@@ -2949,7 +2949,17 @@ const Frais = {
       </div>`;
   },
 
-  onShow() { this.render(); }
+  onShow(params) {
+    if (params && (params.tab === 'consommables' || params.sousOnglet === 'consommables')) {
+      this.setSousOnglet('consommables');
+      return;
+    }
+    if (params && (params.tab === 'deplacements' || params.sousOnglet === 'deplacements')) {
+      this.setSousOnglet('deplacements');
+      return;
+    }
+    this.render();
+  }
 };
 
 Router.register({

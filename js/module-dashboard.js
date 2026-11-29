@@ -66,10 +66,92 @@ const Dashboard = {
       }
     }
 
+    // ---- Bandeau consommables en attente ----
+    this.renderConsoBandeau();
+
     // ---- Bandeau d'alerte global ----
     this.renderAlertes();
   },
 
+  // ---------- Bandeau consommables en attente ----------
+  renderConsoBandeau() {
+    const container = document.getElementById('dashConsoBandeau');
+    if (!container) return;
+
+    if (typeof Frais === 'undefined' || !Frais.getAllConsommables || !Frais._flux) {
+      container.innerHTML = '';
+      return;
+    }
+
+    const consos = Frais.getAllConsommables();
+    let nbRemb = 0;
+    let totalRemb = 0;
+    let nbEnc = 0;
+    let totalEnc = 0;
+    let nbAchat = 0;
+    let totalAchat = 0;
+
+    consos.forEach(c => {
+      const flux = Frais._flux(c);
+      flux.forEach(fl => {
+        if (fl && fl.fait === false) {
+          const m = parseFloat(fl.montant) || 0;
+          if (fl.type === 'remb_benevole') {
+            nbRemb += 1;
+            totalRemb += m;
+          } else if (fl.type === 'encaisser') {
+            nbEnc += 1;
+            totalEnc += m;
+          } else if (fl.type === 'achat_asso') {
+            nbAchat += 1;
+            totalAchat += m;
+          }
+        }
+      });
+    });
+
+    const parties = [];
+    if (nbRemb > 0) {
+      parties.push(nbRemb + ' achat' + (nbRemb > 1 ? 's' : '') + ' \u00e0 rembourser (' + totalRemb.toFixed(2) + ' \u20ac)');
+    }
+    if (nbEnc > 0) {
+      parties.push(nbEnc + ' remboursement' + (nbEnc > 1 ? 's' : '') + ' \u00e0 encaisser (' + totalEnc.toFixed(2) + ' \u20ac)');
+    }
+    if (nbAchat > 0) {
+      parties.push(nbAchat + ' achat' + (nbAchat > 1 ? 's' : '') + ' asso \u00e0 enregistrer (' + totalAchat.toFixed(2) + ' \u20ac)');
+    }
+
+    if (parties.length === 0) {
+      container.innerHTML = '';
+      return;
+    }
+
+    container.innerHTML =
+      '<div id="dashConsoBandeauCard" style="background:#fffbeb;border:1.5px solid #fcd34d;border-radius:12px;padding:12px 14px;margin-bottom:10px;display:flex;align-items:center;gap:12px;cursor:pointer;">' +
+        '<span style="font-size:1.5rem;">\uD83E\uDDF0</span>' +
+        '<div style="flex:1;font-size:.88rem;font-weight:600;color:#b45309;">' +
+          Utils.escapeHtml(parties.join(' \u00b7 ')) +
+        '</div>' +
+        '<span style="font-size:.8rem;color:#b45309;font-weight:700;white-space:nowrap;">Consommables \u2192</span>' +
+      '</div>';
+
+    const card = document.getElementById('dashConsoBandeauCard');
+    if (card) {
+      card.addEventListener('click', () => {
+        if (typeof Router !== 'undefined' && Router.mountIfNeeded) {
+          Router.mountIfNeeded('frais');
+        }
+        if (typeof Router !== 'undefined' && Router.go) {
+          Router.go('frais', { tab: 'consommables' });
+        } else {
+          window.location.hash = 'frais';
+        }
+        if (typeof Frais !== 'undefined' && Frais.setSousOnglet) {
+          Frais.setSousOnglet('consommables');
+        }
+      });
+    }
+  },
   // ---------- Bandeau d'alerte ----------
   renderAlertes() {
     const container = document.getElementById('dashAlertes');
@@ -271,7 +353,7 @@ const Dashboard = {
       <section class="view" id="view-dashboard">
         <div class="view-header"><h1>Tableau de bord</h1><p>Vue d'ensemble de l'association</p></div>
 
-        <div id="dashAlertes"></div>
+        <div id="dashConsoBandeau"></div>        <div id="dashAlertes"></div>
 
         <div class="stats-grid">
           <div class="stat-card" style="cursor:pointer;border-left:4px solid #2563eb;" onclick="Router.go('missions', { tab: 'aujourdhui' })" title="Voir les interventions du jour">
