@@ -35,8 +35,12 @@ const Frais = {
   },
 
   nextNumero() {
-    const n = this.getAll().length + 1;
-    return 'DEP-' + String(n).padStart(3, '0');
+    let max = 0;
+    this.getAll().forEach(d => {
+      const m = /^DEP-(\d+)$/.exec(String(d.numero || ''));
+      if (m) max = Math.max(max, parseInt(m[1], 10));
+    });
+    return 'DEP-' + String(max + 1).padStart(3, '0');
   },
 
   setSousOnglet(tab) {

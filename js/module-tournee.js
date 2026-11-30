@@ -853,8 +853,12 @@ const Tournee = {
           continue;
         }
 
-        const n = depsFinal.length + 1;
-        const numero = 'DEP-' + String(n).padStart(3, '0');
+        let maxDep = 0;
+        depsFinal.forEach(d => {
+          const mm = /^DEP-(\d+)$/.exec(String(d.numero || ''));
+          if (mm) maxDep = Math.max(maxDep, parseInt(mm[1], 10));
+        });
+        const numero = 'DEP-' + String(maxDep + 1).padStart(3, '0');
         const nomAffichage = etat.interventions.length > 1
           ? `${nomBenevole} (${etat.interventions.length} interventions)`
           : nomBenevole;
